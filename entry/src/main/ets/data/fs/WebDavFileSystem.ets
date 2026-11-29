@@ -189,15 +189,39 @@ export class WebDavFileSystem implements FileSystemClient {
     return out;
   }
 
+  /** 自身条目的绝对逻辑路径（base 前缀 + 请求路径），统一解码后用于与 href 比对 */
+  private static selfPathOf(basePath: string, path: string): string {
+    const base: string = WebDavFileSystem.trimTrailingSlash(WebDavXml.decodeSafe(basePath));
+    const relative: string = path.startsWith('/') ? path : `/${path}`;
+    if (base.length === 0 || base === '/') {
+      return WebDavFileSystem.trimTrailingSlash(relative);
+    }
+    return WebDavFileSystem.trimTrailingSlash(`${base}${relative}`);
+  }
+
+  /**
+   * 判断 href 是否指向 PROPFIND 的自身条目。
+   * 先逐字比较；再兜底“自身是 selfPath 后缀”，用于反向代理/URL 重写后
+   * href 不带完整 base 前缀的服务端。同名子目录的路径比 selfPath 更长，
+   * 不会被后缀规则误删。
+   */
+  private static isSelfPath(itemPath: string, selfPath: string): boolean {
+    const target: string = WebDavFileSystem.trimTrailingSlash(itemPath);
+    if (target === selfPath) {
+      return true;
+    }
+    return target.length < selfPath.length && selfPath.endsWith(target);
+  }
+
   async list(path: string): Promise<FileEntry[]> {
     const xml: string = await this.propfind(path, '1');
     const items: DavItem[] = WebDavXml.parse(xml);
-    const selfPath: string = WebDavFileSystem.trimTrailingSlash(
-      WebDavFileSystem.pathPartOfUrl(this.urlFor(path)));
+    const selfPath: string = WebDavFileSystem.selfPathOf(
+      WebDavFileSystem.pathPartOfUrl(this.baseUrl), path);
     const entries: FileEntry[] = [];
     for (const item of items) {
-      const itemPath: string = WebDavFileSystem.trimTrailingSlash(WebDavXml.pathOfHref(item.href));
-      if (itemPath.length === 0 || itemPath === selfPath) {
+      const itemPath: string = WebDavXml.pathOfHref(item.href);
+      if (itemPath.length === 0 || WebDavFileSystem.isSelfPath(itemPath, selfPath)) {
         continue;
       }
       const childPath: string = PathJoin.of(path, item.name, item.isDirectory);

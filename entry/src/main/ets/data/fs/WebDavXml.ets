@@ -46,30 +46,53 @@ export class WebDavXml {
     return items;
   }
 
+  /**
+   * 取 href 的路径部分：href 可能是相对路径，也可能是绝对 URI（RFC 4918 允许），
+   * 这里统一去掉 scheme/host、query 与 fragment，只留路径。
+   */
+  private static hrefPath(href: string): string {
+    let clean: string = href.trim();
+    const hash: number = clean.indexOf('#');
+    if (hash >= 0) {
+      clean = clean.substring(0, hash);
+    }
+    const query: number = clean.indexOf('?');
+    if (query >= 0) {
+      clean = clean.substring(0, query);
+    }
+    const schemeIndex: number = clean.indexOf('://');
+    if (schemeIndex >= 0) {
+      const rest: string = clean.substring(schemeIndex + 3);
+      const slash: number = rest.indexOf('/');
+      clean = slash < 0 ? '/' : rest.substring(slash);
+    }
+    return clean;
+  }
+
+  static decodeSafe(text: string): string {
+    try {
+      return decodeURIComponent(text);
+    } catch (err) {
+      return text;
+    }
+  }
+
   static nameOfHref(href: string): string {
-    let clean: string = href;
+    let clean: string = WebDavXml.hrefPath(href);
     if (clean.endsWith('/')) {
       clean = clean.substring(0, clean.length - 1);
     }
     const slash: number = clean.lastIndexOf('/');
     const tail: string = slash >= 0 ? clean.substring(slash + 1) : clean;
-    try {
-      return decodeURIComponent(tail);
-    } catch (err) {
-      return tail;
-    }
+    return WebDavXml.decodeSafe(tail);
   }
 
   /** 取 href 的路径部分，用于和请求路径比对 */
   static pathOfHref(href: string): string {
-    let clean: string = href;
+    let clean: string = WebDavXml.hrefPath(href);
     if (clean.endsWith('/')) {
       clean = clean.substring(0, clean.length - 1);
     }
-    try {
-      return decodeURIComponent(clean);
-    } catch (err) {
-      return clean;
-    }
+    return WebDavXml.decodeSafe(clean);
   }
 }
