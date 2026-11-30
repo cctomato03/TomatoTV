@@ -231,7 +231,7 @@ export class MediaStreamServer {
     // 避免一次性把整部电影推过去。高码率视频（4K/Blu-ray 常见 60~100Mbps）
     // 下 8MB 只够 1 秒左右，seek 后要等好几轮才能填充缓冲，因此放宽到 32MB，
     // 并按码率自适应：小文件不超过自身大小。
-    const MAX_SPAN: number = 32 * 1024 * 1024;
+    const MAX_SPAN: number = 64 * 1024 * 1024;
     let end: number = range.end;
     let isPartial: boolean = range.partial;
     if (end - range.start + 1 > MAX_SPAN) {
@@ -252,16 +252,30 @@ export class MediaStreamServer {
         await conn.close();
         return;
       }
-      const chunkSize: number = 512 * 1024;
+      const chunkSize: number = 4 * 1024 * 1024;
+      // 单次 socket.send 仍限制在 512KB，避免超长 write 失败；远程读放大到 4MB，
+      // 把 WebDAV 每 512KB 一次 HTTP 建连的开销降到 1/8（50Mbps 只需约 1.5 次/秒）。
+      const SEND_SLICE: number = 512 * 1024;
       let offset: number = range.start;
+      let sentBytes: number = 0;
       while (offset <= end) {
         const want: number = Math.min(chunkSize, end - offset + 1);
         const buffer: ArrayBuffer = await client.readRange(entry.path, offset, want);
         if (buffer.byteLength === 0) {
           break;
         }
-        await conn.send({ data: buffer });
+        for (let sent = 0; sent < buffer.byteLength; sent += SEND_SLICE) {
+          const sliceEnd: number = Math.min(sent + SEND_SLICE, buffer.byteLength);
+          await conn.send({ data: buffer.slice(sent, sliceEnd) });
+          sentBytes += sliceEnd - sent;
+        }
         offset += buffer.byteLength;
+      }
+      const expected: number = end - range.start + 1;
+      if (sentBytes < expected && offset < entry.size) {
+        // 响应头已按 Content-Length 承诺了长度，这里提前结束会让播放器报 IO 错误
+        Logger.warn('MediaStreamServer',
+          `流式响应提前结束 sent=${sentBytes}/${expected} offset=${offset} size=${entry.size}`);
       }
     } catch (err) {
       Logger.warn('MediaStreamServer', `读取/发送媒体数据失败: ${entry.mimeType}`);

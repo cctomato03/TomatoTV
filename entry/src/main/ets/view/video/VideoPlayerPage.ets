@@ -58,6 +58,9 @@ export struct VideoPlayerPage {
   private opened: boolean = false;
   private usedStream: boolean = false;
   private landscapeRequested: boolean = false;
+  private disposed: boolean = false;
+  private pcrProbeTimer: number = -1;
+  private pcrProbeAttempts: number = 0;
 
   /** 系统时长不可用（常见于 BDAV .m2ts）时用 PCR 探测结果驱动进度条（规范 §9.3） */
   private effectiveDuration(): number {
@@ -65,6 +68,9 @@ export struct VideoPlayerPage {
   }
 
   private async probePcrDuration(source: FileSource): Promise<void> {
+    if (this.disposed) {
+      return;
+    }
     const extension: string = FileKinds.extensionOf(this.param.name);
     if (extension !== 'ts' && extension !== 'm2ts' && extension !== 'mts' && extension !== 'm2v') {
       return;
@@ -74,12 +80,45 @@ export struct VideoPlayerPage {
       const stat = await client.stat(this.param.path);
       const reader: ClientByteReader = new ClientByteReader(client, this.param.path, stat.size);
       const durationMs: number = await MpegTsDuration.probe(reader);
-      if (durationMs > 0) {
+      if (durationMs > 0 && !this.disposed) {
         this.pcrDurationMs = durationMs;
         Logger.info('VideoPlayerPage', `PCR 时长探测成功 ${Fmt.duration(durationMs)}`);
       }
     } catch (err) {
       Logger.warn('VideoPlayerPage', 'PCR 时长探测失败');
+    }
+  }
+
+  /**
+   * m2ts 的 PCR 探测会额外读头尾各 2MB，必须等起播稳定（在播放且未缓冲）后再做，
+   * 否则会和回环代理抢同一条链路，直接放大高码率片源的卡顿。
+   */
+  private schedulePcrProbe(source: FileSource, delayMs: number): void {
+    if (this.disposed) {
+      return;
+    }
+    this.clearPcrProbeTimer();
+    this.pcrProbeTimer = setTimeout(() => {
+      this.pcrProbeTimer = -1;
+      if (this.disposed || this.videoState.durationMs > 0) {
+        return;
+      }
+      if (this.pcrProbeAttempts >= 6) {
+        return;
+      }
+      if (!this.videoState.playing || this.videoState.buffering) {
+        this.pcrProbeAttempts++;
+        this.schedulePcrProbe(source, 5000);
+        return;
+      }
+      this.probePcrDuration(source);
+    }, delayMs);
+  }
+
+  private clearPcrProbeTimer(): void {
+    if (this.pcrProbeTimer !== -1) {
+      clearTimeout(this.pcrProbeTimer);
+      this.pcrProbeTimer = -1;
     }
   }
 
@@ -127,6 +166,8 @@ export struct VideoPlayerPage {
   }
 
   aboutToDisappear(): void {
+    this.disposed = true;
+    this.clearPcrProbeTimer();
     this.clearHideTimer();
     this.ijkEngine.release();
     this.exitLandscape();
@@ -229,11 +270,7 @@ export struct VideoPlayerPage {
       }
       this.scheduleHide();
       if (this.videoState.durationMs <= 0) {
-        setTimeout(() => {
-          if (this.videoState.durationMs <= 0) {
-            this.probePcrDuration(source);
-          }
-        }, 1500);
+        this.schedulePcrProbe(source, 10000);
       }
     } catch (err) {
       Logger.error('VideoPlayerPage', '打开视频失败', err as Error);

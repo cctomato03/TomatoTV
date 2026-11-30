@@ -39,7 +39,14 @@ export class IjkVideoEngine {
   private surfaceId: string = '';
   private hdrType: number = 0;
   private hdrFallbackTried: boolean = false;
+  private hardwareFallbackTried: boolean = false;
+  /** 当前播放器是否运行在 Surface 硬解模式 */
+  private surfaceMode: boolean = false;
+  /** 硬解已经真正出过画面：此后任何错误都不再降级 */
+  private hardwareVerified: boolean = false;
+  private errorCount: number = 0;
   private prepared: boolean = false;
+  private openedAt: number = 0;
   private speed: number = 1;
   private positionTimer: number = -1;
   private seekResumeTimer: number = -1;
@@ -152,9 +159,13 @@ export class IjkVideoEngine {
     try {
       const player: IjkMediaPlayer = new IjkMediaPlayer(this.id);
       this.player = player;
+      this.openedAt = Date.now();
       player.setContext(context, this.id);
-      // HDR 片源必须用 Surface 解码 + 硬件解码；BUFFER 模式会经 GL 转成 SDR
-      const useSurface: boolean = hdrType > 0 && surfaceId.length > 0;
+      // 只有 HDR 必须用 Surface + 硬件解码（BUFFER 会把 HDR 转成 SDR）。
+      // 蓝光 m2ts 的 Surface 硬解在部分设备上会解码线程卡死（画面停住、seek 后也
+      // 不续播），因此 SDR 一律走 BUFFER 软解，靠大缓冲 + framedrop 保证流畅。
+      const useSurface: boolean = hdrType > 0 && !this.hardwareFallbackTried && surfaceId.length > 0;
+      this.surfaceMode = useSurface;
       player.native_setup(useSurface ? VideoCodecMode.SURFACE : VideoCodecMode.BUFFER);
       if (useSurface) {
         player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'mediacodec-all-videos', '1');
@@ -180,25 +191,53 @@ export class IjkVideoEngine {
       };
       const errorListener: OnErrorListener = {
         onError: (what: number, extra: number) => {
-          Logger.error('IjkVideoEngine', `播放错误 what=${what} extra=${extra}`);
-          // HDR/Surface 硬解失败时回退到 BUFFER 软解，保证视频至少能播（SDR）
-          if (this.hdrType > 0 && !this.hdrFallbackTried && this.source !== null) {
-            this.hdrFallbackTried = true;
-            this.hdrType = 0;
+          Logger.error('IjkVideoEngine',
+            `播放错误 what=${what} extra=${extra} prepared=${this.prepared} pos=${this.state.positionMs}`);
+          // 只有"还没出过画面"的错误才可能是解码器初始化失败；
+          // 硬解已经验证可用后，任何错误都不再降级软解。
+          const justOpened: boolean = this.openedAt > 0 && Date.now() - this.openedAt < 5000;
+          const beforePlayback: boolean = !this.prepared || (this.state.positionMs <= 0 && justOpened);
+          if (this.surfaceMode && !this.hardwareFallbackTried && !this.hardwareVerified &&
+            beforePlayback && this.source !== null) {
+            this.hardwareFallbackTried = true;
             const pos: number = this.state.positionMs;
-            Logger.warn('IjkVideoEngine', 'HDR 硬解失败，回退 SDR 缓冲模式');
-            this.showNotice('HDR 播放不可用，已回退 SDR');
+            if (this.hdrType > 0) {
+              this.hdrType = 0;
+              this.hdrFallbackTried = true;
+              this.showNotice('HDR 播放不可用，已回退 SDR');
+            } else {
+              this.showNotice('硬件解码不可用，已回退软解');
+            }
+            Logger.warn('IjkVideoEngine', '硬解初始化失败，回退 BUFFER 软解');
             setTimeout(() => {
               this.reloadAt(pos);
             }, 600);
             return;
           }
-          if (this.stallReloads < 3 && this.source !== null) {
+          // 播放中的错误：先续播，避免整机重开导致画面反复重建；
+          // 只有连续报错且长时间无进度时才重开一次（带次数上限）。
+          this.errorCount++;
+          if (this.prepared && this.source !== null && this.errorCount < 3) {
+            try {
+              if (this.player !== null && !this.player.isPlaying()) {
+                this.player.start();
+                this.state.playing = true;
+              }
+            } catch (err) {
+              Logger.warn('IjkVideoEngine', '错误后续播失败');
+            }
+            this.emit();
+            return;
+          }
+          if (this.errorCount >= 3 && this.stallReloads < 2 && this.source !== null &&
+            Date.now() - this.lastProgressAt > 5000) {
             this.stallReloads++;
             const pos: number = this.state.positionMs;
+            Logger.warn('IjkVideoEngine', `连续错误 ${this.errorCount} 次，重开播放器 @${pos}ms`);
+            this.errorCount = 0;
             setTimeout(() => {
               this.reloadAt(pos);
-            }, 600);
+            }, 800);
             return;
           }
           this.state.error = FsErrorText.DECODE;
@@ -266,8 +305,12 @@ export class IjkVideoEngine {
       player.setMessageListener();
 
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'enable-accurate-seek', '1');
-      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'max-buffer-size', '8388608');
+      // 本地千兆内网下带宽充足，缓冲尽量吃满：128MB 在 50Mbps 下约 20 秒、
+      // 100Mbps 下约 10 秒，足够吸收局域网抖动；Paused 时也只是多占内存。
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'max-buffer-size', '134217728');
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'packet-buffering', '1');
+      // 高码率软解偶发落后时允许主动丢帧，避免画面整体卡住
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'framedrop', '1');
       // 关键：打开字幕解码（默认关闭时 selectTrack 字幕轨不会启动解码线程）
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'subtitle', '1');
       // 由 onPrepared 统一 start
@@ -378,25 +421,36 @@ export class IjkVideoEngine {
         this.lastProgressMs = pos;
         this.lastProgressAt = now;
         this.stallReloads = 0;
+        this.errorCount = 0;
+        if (this.surfaceMode) {
+          this.hardwareVerified = true;
+        }
       }
       this.state.playing = player.isPlaying();
-      if (this.wantPlaying && this.prepared && !this.state.playing &&
-        now - this.lastProgressAt > 2500 && now - this.lastRecoverAt > 2500) {
+      // 这里只做温和续播，绝不整机重开：部分设备在缓冲瞬间 isPlaying() 会返回 false，
+      // 重开会清空缓冲并重建画面，正是“卡住→画面变化→恢复”反复出现的原因。
+      if (this.wantPlaying && this.prepared && !this.state.buffering &&
+        now - this.lastProgressAt > 10000 && now - this.lastRecoverAt > 10000) {
         this.lastRecoverAt = now;
-        this.state.buffering = false;
-        if (this.stallReloads === 0) {
-          this.stallReloads = 1;
-          try {
+        Logger.warn('IjkVideoEngine', `10 秒无进度，尝试续播 pos=${this.state.positionMs}`);
+        try {
+          if (!player.isPlaying()) {
             player.start();
             this.state.playing = true;
-          } catch (err) {
-            Logger.warn('IjkVideoEngine', '续播失败');
           }
-        } else if (this.stallReloads < 3) {
-          this.stallReloads++;
-          this.reloadAt(this.state.positionMs);
-          return;
+        } catch (err) {
+          Logger.warn('IjkVideoEngine', '续播失败');
         }
+      }
+      // 兜底：start() 也救不回来的“静默卡死”（无 onError、进度不走）才重开，
+      // 阈值放到 20 秒且全程最多 2 次，避免把正常缓冲误判成卡死而反复重建画面。
+      if (this.wantPlaying && this.prepared && !this.state.buffering &&
+        now - this.lastProgressAt > 20000 && this.stallReloads < 2) {
+        this.stallReloads++;
+        Logger.warn('IjkVideoEngine',
+          `20 秒无进度，重开播放器 @${this.state.positionMs}ms (第 ${this.stallReloads} 次)`);
+        this.reloadAt(this.state.positionMs);
+        return;
       }
       this.updateExternalSubtitle();
     } catch (err) {

@@ -13,9 +13,11 @@ export interface ByteReader {
  * 只读取头部与尾部若干 MB，5.78GB 级文件也不会全文件扫描。
  */
 export class MpegTsDuration {
-  private static readonly HEAD_BYTES: number = 8 * 1024 * 1024;
+  // TS 规范要求 PCR 间隔不超过 100ms，50Mbps 下 2MB 已覆盖约 0.3 秒，
+  // 头尾各读 2MB 即可定位首尾 PCR，避免探测时和播放抢带宽
+  private static readonly HEAD_BYTES: number = 2 * 1024 * 1024;
   private static readonly TAIL_WINDOWS: number[] = [
-    8 * 1024 * 1024, 16 * 1024 * 1024, 32 * 1024 * 1024, 64 * 1024 * 1024
+    2 * 1024 * 1024, 4 * 1024 * 1024, 8 * 1024 * 1024, 16 * 1024 * 1024
   ];
   private static readonly MIN_DURATION_MS: number = 1000;
   private static readonly MAX_DURATION_MS: number = 24 * 60 * 60 * 1000;
