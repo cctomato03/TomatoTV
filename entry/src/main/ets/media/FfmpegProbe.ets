@@ -1,6 +1,6 @@
 import { probeTracksAsync } from 'libffprobe.so';
 import { PlayableMedia } from '../data/fs/FileSystemClient';
-import { TrackOption } from './MediaTypes';
+import { SubtitleKind, SubtitleOrigin, SubtitleTrackInfo, TrackOption } from './MediaTypes';
 import { Logger } from '../utils/Logger';
 
 interface RawStream {
@@ -22,11 +22,14 @@ interface RawProbeResult {
 
 export interface FfmpegProbeResult {
   audioTracks: TrackOption[];
-  subtitleTracks: TrackOption[];
+  /** 统一字幕轨：id 恒等于 FFmpeg 流索引，可直接传给 selectTrack */
+  subtitleTracks: SubtitleTrackInfo[];
   selectedAudioId: number;
   durationMs: number;
   videoWidth: number;
   videoHeight: number;
+  /** 首个视频流编码名（h264/hevc/av1/vp9…），用于判断是否需要硬解 */
+  videoCodec: string;
   hdr: boolean;
   /** 0=非 HDR，1=HLG，2=HDR10(PQ) */
   hdrType: number;
@@ -48,6 +51,32 @@ export class FfmpegProbe {
       detail = detail.length > 0 ? `${detail} · ${language}` : language;
     }
     return detail.length > 0 ? `${prefix} ${order} · ${detail}` : `${prefix} ${order}`;
+  }
+
+  /** 图形字幕（位图）编码：不能走文本回调，需要栅格化 */
+  private static isBitmapSubtitle(codec: string): boolean {
+    return codec === 'hdmv_pgs_subtitle' || codec === 'dvd_subtitle' || codec === 'dvb_subtitle' ||
+      codec === 'dvb_teletext' || codec === 'xsub';
+  }
+
+  /**
+   * 图形字幕能否显示：
+   *  - PGS 可以由 native 只做 demux 抽成 .sup，再交给 SupSubtitle 栅格化，因此支持；
+   *  - DVD/DVB/xsub/teletext 的数据无法解析成位图，暂不支持。
+   */
+  private static bitmapSupported(codec: string): boolean {
+    return codec === 'hdmv_pgs_subtitle';
+  }
+
+  private static subtitleLabel(order: number, stream: RawStream): string {
+    const base: string = FfmpegProbe.label('字幕', order, stream.codec, stream.language, stream.title);
+    if (stream.codec === 'hdmv_pgs_subtitle') {
+      return `${base}（PGS）`;
+    }
+    if (FfmpegProbe.isBitmapSubtitle(stream.codec)) {
+      return `${base}（图形字幕，暂不支持）`;
+    }
+    return base;
   }
 
   static async probe(source: PlayableMedia): Promise<FfmpegProbeResult | null> {
@@ -77,7 +106,7 @@ export class FfmpegProbe {
       return null;
     }
     const audio: TrackOption[] = [];
-    const subtitle: TrackOption[] = [];
+    const subtitle: SubtitleTrackInfo[] = [];
     let audioOrder: number = 0;
     let subtitleOrder: number = 0;
     for (const stream of parsed.streams) {
@@ -92,12 +121,14 @@ export class FfmpegProbe {
         });
       } else if (stream.type === 'subtitle') {
         subtitleOrder++;
+        const bitmap: boolean = FfmpegProbe.isBitmapSubtitle(stream.codec);
         subtitle.push({
-          index: stream.index,
-          label: FfmpegProbe.label('字幕', subtitleOrder, stream.codec, stream.language, stream.title),
-          isSubtitle: true,
+          id: stream.index,
+          label: FfmpegProbe.subtitleLabel(subtitleOrder, stream),
           codec: stream.codec,
-          supported: true
+          kind: bitmap ? SubtitleKind.BITMAP : SubtitleKind.TEXT,
+          origin: SubtitleOrigin.EMBEDDED,
+          supported: bitmap ? FfmpegProbe.bitmapSupported(stream.codec) : true
         });
       }
     }
@@ -108,11 +139,13 @@ export class FfmpegProbe {
       durationMs: parsed.durationMs > 0 ? parsed.durationMs : 0,
       videoWidth: 0,
       videoHeight: 0,
+      videoCodec: '',
       hdr: false,
       hdrType: 0
     };
     for (const stream of parsed.streams) {
       if (stream.type === 'video') {
+        result.videoCodec = stream.codec;
         if (stream.width !== undefined && stream.height !== undefined) {
           result.videoWidth = stream.width;
           result.videoHeight = stream.height;
@@ -130,7 +163,7 @@ export class FfmpegProbe {
       }
     }
     Logger.info('FfmpegProbe',
-      `探测完成 音轨=${audio.length} 字幕=${subtitle.length} 时长=${result.durationMs} 尺寸=${result.videoWidth}x${result.videoHeight} HDR=${result.hdr} hdrType=${result.hdrType}`);
+      `探测完成 音轨=${audio.length} 字幕=${subtitle.length} 时长=${result.durationMs} 尺寸=${result.videoWidth}x${result.videoHeight} 编码=${result.videoCodec} HDR=${result.hdr} hdrType=${result.hdrType}`);
     return result;
   }
 }

@@ -20,6 +20,8 @@ extern "C" {
 namespace {
 
 constexpr int64_t PROBE_TIMEOUT_US = 8 * 1000 * 1000;
+/** 整文件扫描抽 PGS：给足时间（长片 + 千兆内网 REMUX），由 interrupt callback 兜底防死锁 */
+constexpr int64_t EXTRACT_TIMEOUT_US = 30LL * 60 * 1000 * 1000;
 
 std::string JsonEscape(const char *input) {
     std::string out;
@@ -169,6 +171,15 @@ struct ProbeContext {
     napi_deferred deferred = nullptr;
 };
 
+struct ExtractContext {
+    std::string url;
+    std::string outputPath;
+    int streamIndex = -1;
+    std::string result;
+    napi_async_work work = nullptr;
+    napi_deferred deferred = nullptr;
+};
+
 void ExecuteProbe(napi_env env, void *data) {
     auto *ctx = static_cast<ProbeContext *>(data);
     if (ctx != nullptr) {
@@ -217,6 +228,188 @@ napi_value ProbeTracksAsync(napi_env env, napi_callback_info info) {
     napi_value resourceName = nullptr;
     napi_create_string_utf8(env, "probeTracksAsync", NAPI_AUTO_LENGTH, &resourceName);
     napi_create_async_work(env, nullptr, resourceName, ExecuteProbe, CompleteProbe, ctx, &ctx->work);
+    napi_queue_async_work(env, ctx->work);
+    return promise;
+}
+
+/**
+ * 内嵌 PGS 提取：只做 demux，不触碰解码器（ABI 安全）。
+ * 把目标字幕流的 PGS 包（0x14 PDS / 0x15 ODS / 0x16 PCS / 0x17 WDS / 0x80 END）
+ * 重排为标准 .sup 记录流（13 字节头：PG + PTS + DTS + type + len）写入 outputPath。
+ * 成功 resolve outputPath，失败 resolve 空串。
+ */
+std::string DoExtractPgs(const std::string &url, const std::string &outputPath, int streamIndex) {
+    avformat_network_init();
+    AVFormatContext *fmt = avformat_alloc_context();
+    if (fmt == nullptr) {
+        avformat_network_deinit();
+        return std::string();
+    }
+    int64_t deadline = av_gettime_relative() + EXTRACT_TIMEOUT_US;
+    fmt->interrupt_callback.callback = InterruptCallback;
+    fmt->interrupt_callback.opaque = &deadline;
+
+    AVDictionary *options = nullptr;
+    av_dict_set(&options, "timeout", "8000000", 0);
+    av_dict_set(&options, "rw_timeout", "8000000", 0);
+    int ret = avformat_open_input(&fmt, url.c_str(), nullptr, &options);
+    av_dict_free(&options);
+    if (ret < 0 || fmt == nullptr) {
+        if (fmt != nullptr) {
+            avformat_close_input(&fmt);
+        }
+        avformat_network_deinit();
+        return std::string();
+    }
+    fmt->interrupt_callback.callback = InterruptCallback;
+    fmt->interrupt_callback.opaque = &deadline;
+
+    AVStream *target = nullptr;
+    if (streamIndex >= 0 && streamIndex < static_cast<int>(fmt->nb_streams)) {
+        AVStream *stream = fmt->streams[streamIndex];
+        if (stream != nullptr && stream->codecpar != nullptr &&
+            stream->codecpar->codec_type == AVMEDIA_TYPE_SUBTITLE) {
+            target = stream;
+        }
+    }
+    if (target == nullptr) {
+        avformat_close_input(&fmt);
+        avformat_network_deinit();
+        return std::string();
+    }
+
+    FILE *out = fopen(outputPath.c_str(), "wb");
+    if (out == nullptr) {
+        avformat_close_input(&fmt);
+        avformat_network_deinit();
+        return std::string();
+    }
+
+    AVPacket *pkt = av_packet_alloc();
+    bool wroteAny = false;
+    bool ioError = false;
+    // .sup 头里的 PTS 固定是 90kHz；MKV 字幕流 time_base 常为 1/1000、
+    // m2ts 为 1/90000，必须按流自己的 time_base 换算，否则 MKV 的 PGS 时间会差 90 倍
+    const AVRational supTimeBase = {1, 90000};
+    while (pkt != nullptr && av_read_frame(fmt, pkt) >= 0) {
+        if (pkt->stream_index == target->index && pkt->size > 3 && pkt->data != nullptr) {
+            int64_t pts = pkt->pts != AV_NOPTS_VALUE
+                ? av_rescale_q(pkt->pts, target->time_base, supTimeBase) : 0;
+            if (pts < 0) {
+                pts = 0;
+            }
+            // 一个包内可能串联多段（PDS+ODS+PCS+END），与 pgssubdec 的 decode() 一样
+            // 逐段切分：type @0，长度 be16 @1..2，负载 @3..，长度不得越过包尾
+            const uint8_t *data = pkt->data;
+            int remaining = pkt->size;
+            while (remaining >= 3) {
+                uint8_t type = data[0];
+                int segmentLength = (data[1] << 8) | data[2];
+                if (segmentLength > remaining - 3) {
+                    break;
+                }
+                if (type == 0x14 || type == 0x15 || type == 0x16 || type == 0x17 || type == 0x80) {
+                    uint8_t header[13] = {0};
+                    header[0] = 0x50;
+                    header[1] = 0x47;  // "PG"
+                    header[2] = static_cast<uint8_t>((pts >> 24) & 0xFF);
+                    header[3] = static_cast<uint8_t>((pts >> 16) & 0xFF);
+                    header[4] = static_cast<uint8_t>((pts >> 8) & 0xFF);
+                    header[5] = static_cast<uint8_t>(pts & 0xFF);
+                    // DTS 恒 0，SupSubtitle 只读 PTS
+                    header[10] = type;
+                    header[11] = static_cast<uint8_t>((segmentLength >> 8) & 0xFF);
+                    header[12] = static_cast<uint8_t>(segmentLength & 0xFF);
+                    if (fwrite(header, 1, sizeof(header), out) != sizeof(header) ||
+                        fwrite(data + 3, 1, static_cast<size_t>(segmentLength), out) !=
+                            static_cast<size_t>(segmentLength)) {
+                        ioError = true;
+                        break;
+                    }
+                    wroteAny = true;
+                }
+                data += segmentLength + 3;
+                remaining -= segmentLength + 3;
+            }
+        }
+        av_packet_unref(pkt);
+        if (ioError) {
+            break;
+        }
+    }
+    if (pkt != nullptr) {
+        av_packet_free(&pkt);
+    }
+    bool flushOk = fclose(out) == 0;
+    avformat_close_input(&fmt);
+    avformat_network_deinit();
+
+    if (ioError || !flushOk || !wroteAny) {
+        // 失败时删除半成品，避免上层复用一份截断的字幕缓存
+        remove(outputPath.c_str());
+        return std::string();
+    }
+    return outputPath;
+}
+
+void ExecuteExtractPgs(napi_env env, void *data) {
+    auto *ctx = static_cast<ExtractContext *>(data);
+    if (ctx != nullptr) {
+        ctx->result = DoExtractPgs(ctx->url, ctx->outputPath, ctx->streamIndex);
+    }
+}
+
+void CompleteExtractPgs(napi_env env, napi_status status, void *data) {
+    auto *ctx = static_cast<ExtractContext *>(data);
+    if (ctx == nullptr) {
+        return;
+    }
+    napi_value value = nullptr;
+    napi_create_string_utf8(env, ctx->result.c_str(), ctx->result.size(), &value);
+    if (ctx->deferred != nullptr) {
+        napi_resolve_deferred(env, ctx->deferred, value);
+    }
+    if (ctx->work != nullptr) {
+        napi_delete_async_work(env, ctx->work);
+    }
+    delete ctx;
+}
+
+napi_value ExtractPgsAsync(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value argv[3] = {nullptr, nullptr, nullptr};
+    napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
+
+    napi_value promise = nullptr;
+    napi_deferred deferred = nullptr;
+    napi_create_promise(env, &deferred, &promise);
+    char url[8192] = {0};
+    char path[1024] = {0};
+    size_t urlLen = 0;
+    size_t pathLen = 0;
+    int32_t streamIndex = -1;
+    if (argc >= 3) {
+        napi_get_value_int32(env, argv[2], &streamIndex);
+    }
+    if (argc < 3 ||
+        napi_get_value_string_utf8(env, argv[0], url, sizeof(url) - 1, &urlLen) != napi_ok ||
+        urlLen == 0 ||
+        napi_get_value_string_utf8(env, argv[1], path, sizeof(path) - 1, &pathLen) != napi_ok ||
+        pathLen == 0 || streamIndex < 0) {
+        napi_value empty = nullptr;
+        napi_create_string_utf8(env, "", 0, &empty);
+        napi_resolve_deferred(env, deferred, empty);
+        return promise;
+    }
+
+    auto *ctx = new ExtractContext();
+    ctx->url = std::string(url, urlLen);
+    ctx->outputPath = std::string(path, pathLen);
+    ctx->streamIndex = streamIndex;
+    ctx->deferred = deferred;
+    napi_value resourceName = nullptr;
+    napi_create_string_utf8(env, "extractPgsAsync", NAPI_AUTO_LENGTH, &resourceName);
+    napi_create_async_work(env, nullptr, resourceName, ExecuteExtractPgs, CompleteExtractPgs, ctx, &ctx->work);
     napi_queue_async_work(env, ctx->work);
     return promise;
 }
@@ -278,6 +471,7 @@ napi_value ConfigureHdrWindow(napi_env env, napi_callback_info info) {
 napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         {"probeTracksAsync", nullptr, ProbeTracksAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"extractPgsAsync", nullptr, ExtractPgsAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"configureHdrWindow", nullptr, ConfigureHdrWindow, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
