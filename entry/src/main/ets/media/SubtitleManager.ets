@@ -8,7 +8,7 @@ import { FileRepository, TextDecoderUtil } from '../data/repo/FileRepository';
 import { SubtitleIds, SubtitleKind, SubtitleOrigin, SubtitleTrackInfo } from './MediaTypes';
 import { SubtitleCue, SubtitleParser } from './SubtitleParser';
 import { SupSubtitle } from './SupSubtitle';
-import { extractPgsAsync } from 'libffprobe.so';
+import { extractPgsAsync, extractTextAsync } from 'libffprobe.so';
 import { Logger } from '../utils/Logger';
 
 /** 外挂字幕候选（同目录同名 .srt/.vtt/.ass/.ssa/.sup，可带语言后缀） */
@@ -36,7 +36,8 @@ const EMBEDDED_PGS_MAX_BYTES: number = 512 * 1024 * 1024;
  * 统一字幕管理器：把"内嵌文本 / 内嵌 PGS / 外挂文本 / 外挂 SUP"收敛成同一套
  * SubtitleTrackInfo 列表与同一个选中 id。
  *
- * - 文本字幕（内嵌）：由 IjkVideoEngine 的 timedText 回调渲染，本类不参与；
+ * - 文本字幕（内嵌）：native demux 把字幕包抽成 SRT（不调用解码器），
+ *   本类解析成 cues；页面按进度取文本，与引擎 timedText 无关；
  * - 文本字幕（外挂）：本类按需读取、解码、解析成 cues，由页面按进度取文本；
  * - 图形字幕（外挂 .sup / 内嵌 PGS）：统一交给 SupSubtitle 栅格化，
  *   内嵌 PGS 先由 native demux 抽成 .sup 记录流写入缓存，再走同一条渲染路径。
@@ -52,6 +53,8 @@ export class SubtitleManager {
   private embedded: SubtitleTrackInfo[] = [];
   private candidates: SubtitleCandidate[] = [];
   private cues: SubtitleCue[] = [];
+  /** 内嵌文本按流缓存：切走再切回同一条轨不必重新整文件扫描 */
+  private embeddedText: Map<number, SubtitleCue[]> = new Map<number, SubtitleCue[]>();
   private sup: SupSubtitle | null = null;
   private activeId: number = SubtitleIds.OFF;
   private loadToken: number = 0;
@@ -65,6 +68,8 @@ export class SubtitleManager {
     this.cacheDir = cacheDir;
     this.canvasWidth = canvasWidth;
     this.canvasHeight = canvasHeight;
+    // 新片源：旧片源按流号缓存的内嵌文本不能复用
+    this.embeddedText.clear();
   }
 
   /** 探测结果里的内嵌字幕轨（FfmpegProbe 已给出 kind/origin/supported） */
@@ -225,8 +230,7 @@ export class SubtitleManager {
       return SubtitleLoadResult.FAILED;
     }
     if (track.kind === SubtitleKind.TEXT) {
-      // 内嵌文本由 ijk 回调直接给文本，无需额外资源
-      return SubtitleLoadResult.OK;
+      return await this.loadEmbeddedText(id, token);
     }
     if (!track.supported) {
       return SubtitleLoadResult.UNSUPPORTED;
@@ -298,6 +302,47 @@ export class SubtitleManager {
         }
       }
     }
+  }
+
+  /** 内嵌文本：native 只做 demux（不调用解码器），把字幕包转成 SRT 文本 */
+  private async loadEmbeddedText(streamIndex: number, token: number): Promise<string> {
+    const cached: SubtitleCue[] | undefined = this.embeddedText.get(streamIndex);
+    if (cached !== undefined && cached.length > 0) {
+      this.cues = cached;
+      Logger.info('SubtitleManager', `复用内嵌文本字幕缓存 stream=${streamIndex} ${cached.length} 条`);
+      return SubtitleLoadResult.OK;
+    }
+    const playable: PlayableMedia | null = this.playable;
+    if (playable === null) {
+      return SubtitleLoadResult.FAILED;
+    }
+    const url: string = playable.url.length > 0 ? playable.url : playable.path;
+    if (url.length === 0) {
+      return SubtitleLoadResult.FAILED;
+    }
+    let srt: string = '';
+    try {
+      srt = await extractTextAsync(url, streamIndex);
+    } catch (err) {
+      Logger.error('SubtitleManager', '内嵌文本字幕提取失败', err as Error);
+      return SubtitleLoadResult.FAILED;
+    }
+    if (token !== this.loadToken || this.disposed) {
+      return SubtitleLoadResult.FAILED;
+    }
+    if (srt.length === 0) {
+      Logger.warn('SubtitleManager', `内嵌文本字幕未提取到数据 stream=${streamIndex}`);
+      return SubtitleLoadResult.FAILED;
+    }
+    const cues: SubtitleCue[] = SubtitleParser.parse(srt, 'srt');
+    if (cues.length === 0) {
+      Logger.warn('SubtitleManager', `内嵌文本字幕解析为空 stream=${streamIndex}`);
+      return SubtitleLoadResult.FAILED;
+    }
+    this.embeddedText.set(streamIndex, cues);
+    this.cues = cues;
+    Logger.info('SubtitleManager', `内嵌文本字幕就绪 stream=${streamIndex} ${cues.length} 条`);
+    return SubtitleLoadResult.OK;
   }
 
   /**
@@ -451,5 +496,6 @@ export class SubtitleManager {
     this.activeId = SubtitleIds.OFF;
     this.embedded = [];
     this.candidates = [];
+    this.embeddedText.clear();
   }
 }

@@ -22,6 +22,7 @@ target_link_libraries(ffprobe PUBLIC
   ffmpeg_avcodec
   ffmpeg_avutil
   libace_napi.z.so
+  libhilog_ndk.z.so
   libnative_window.so
   libnative_buffer.so
   m)

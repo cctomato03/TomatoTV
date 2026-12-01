@@ -7,12 +7,11 @@ import {
   OnErrorListener,
   OnSeekCompleteListener,
   OnInfoListener,
-  OnVideoSizeChangedListener,
-  OnTimedTextListener
+  OnVideoSizeChangedListener
 } from '@ohos/ijkplayer';
 import { configureHdrWindow } from 'libffprobe.so';
 import { FsErrorText, PlayableMedia } from '../data/fs/FileSystemClient';
-import { MediaDefaults, SubtitleIds, SubtitleKind, SubtitleTrackInfo, TrackOption, VideoState } from './MediaTypes';
+import { MediaDefaults, SubtitleIds, SubtitleTrackInfo, TrackOption, VideoState } from './MediaTypes';
 import { Logger } from '../utils/Logger';
 
 type IjkListener = (state: VideoState) => void;
@@ -25,9 +24,11 @@ const INFO_BUFFERING_END: number = 702;
  * 需要带 libraryname: 'ijkplayer_napi' 的 XComponent 提供 native context。
  *
  * 字幕统一模型（与 SubtitleManager 配合）：
- *  - 引擎只负责"内嵌文本轨"的 selectTrack 与 timedText 回调渲染；
- *  - 外挂字幕（文本/PGS）与内嵌 PGS 由页面通过 SubtitleManager 渲染，
- *    引擎这里只记录统一的 selectedSubtitleId 并在切换时清理内嵌轨状态。
+ *  - 引擎不 selectTrack、不解析、不渲染任何字幕轨（ijk 的 timedText 对零时长
+ *    字幕包只显示一帧就清空，蓝光 PGS 也无法渲染）；
+ *  - 所有字幕（内嵌文本/PGS、外挂文本/SUP）都由 SubtitleManager 统一加载，
+ *    页面按播放进度渲染；引擎这里只记录统一的 selectedSubtitleId，
+ *    保证菜单状态在重载后不丢。
  */
 export class IjkVideoEngine {
   private player: IjkMediaPlayer | null = null;
@@ -66,7 +67,6 @@ export class IjkVideoEngine {
   private selectedAudioId: number = -1;
   /** 当前选中的字幕：-1 关闭；>=0 内嵌流索引；<=-2 外挂（SubtitleIds） */
   private selectedSubtitleId: number = SubtitleIds.OFF;
-  private internalSubtitleId: number = -1;
 
   constructor(id: string = 'tomato_video_ijk') {
     this.id = id;
@@ -123,7 +123,6 @@ export class IjkVideoEngine {
     this.subtitleTracks = subtitleTracks.slice();
     this.selectedAudioId = selectedAudioId;
     this.selectedSubtitleId = preferredSubtitleId;
-    this.internalSubtitleId = -1;
     this.state = MediaDefaults.videoState(title);
     // 倍速在重载/seek 重开后保持；首次打开时字段默认值就是 1
     this.state.speed = this.speed;
@@ -271,20 +270,6 @@ export class IjkVideoEngine {
           }
         }
       };
-      const timedTextListener: OnTimedTextListener = {
-        onTimedText: (text: string) => {
-          // 只有"选中的是内嵌文本轨"时才使用内嵌字幕回调；
-          // 关闭 / 外挂 / 内嵌 PGS 都由 SubtitleManager 渲染
-          if (!this.isEngineTextTrack(this.selectedSubtitleId)) {
-            return;
-          }
-          const cleaned: string = IjkVideoEngine.cleanTimedText(text);
-          if (this.state.subtitleText !== cleaned) {
-            this.state.subtitleText = cleaned;
-            this.emit();
-          }
-        }
-      };
       player.setOnPreparedListener(preparedListener);
       player.setOnCompletionListener(completionListener);
       player.setOnBufferingUpdateListener(bufferingListener);
@@ -292,7 +277,6 @@ export class IjkVideoEngine {
       player.setOnSeekCompleteListener(seekListener);
       player.setOnInfoListener(infoListener);
       player.setOnVideoSizeChangedListener(sizeListener);
-      player.setOnTimedTextListener(timedTextListener);
       player.setMessageListener();
 
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'enable-accurate-seek', '1');
@@ -305,8 +289,9 @@ export class IjkVideoEngine {
       // 变速不变调：soundtouch 句柄在 stream_open 时创建，必须 prepare 前设置，
       // prepare 之后再设无效（之前倍速"没反应"的根因之一）
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'soundtouch', '1');
-      // 关键：打开字幕解码（默认关闭时 selectTrack 字幕轨不会启动解码线程）
-      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'subtitle', '1');
+      // 字幕解码整体关闭：ijk 的 timedText 在零时长字幕包上只显示一帧就被清空，
+      // 且无法渲染 PGS；字幕统一由 native demux + SubtitleManager 在页面侧处理
+      player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'subtitle', '0');
       // 由 onPrepared 统一 start
       player.setOption(IjkMediaPlayer.OPT_CATEGORY_PLAYER, 'start-on-prepared', '0');
 
@@ -347,8 +332,6 @@ export class IjkVideoEngine {
     } catch (err) {
       Logger.warn('IjkVideoEngine', '读取媒体信息失败');
     }
-    // prepare 阶段 ffp 可能已按"最佳流"自动打开一条字幕；这里统一改成用户/默认选择
-    this.applyInitialSubtitle(player);
     if (this.startMs > 0) {
       try {
         player.seekTo(`${Math.floor(this.startMs)}`);
@@ -373,67 +356,6 @@ export class IjkVideoEngine {
     }
     this.startPositionTimer();
     this.emit();
-  }
-
-  /**
-   * 该 id 是否是"由引擎渲染的内嵌文本轨"。
-   * 内嵌 PGS（id 同样是流索引，但 kind=BITMAP）必须排除：交给 SubtitleManager 栅格化，
-   * 否则 ijk 会去 selectTrack 一条图形字幕流，既不出文本也白白开解码线程。
-   */
-  private isEngineTextTrack(id: number): boolean {
-    if (id < 0) {
-      return false;
-    }
-    for (const track of this.subtitleTracks) {
-      if (track.id === id) {
-        return track.kind === SubtitleKind.TEXT;
-      }
-    }
-    return true;
-  }
-
-  /**
-   * 把初始字幕选择应用到刚 prepare 完成的播放器。
-   * 只有内嵌文本轨才走 ijk 的 selectTrack；
-   * 外挂/关闭/内嵌 PGS 由页面侧的 SubtitleManager 渲染，这里确保内嵌轨处于 deselect 状态。
-   */
-  private applyInitialSubtitle(player: IjkMediaPlayer): void {
-    const id: number = this.selectedSubtitleId;
-    if (this.isEngineTextTrack(id)) {
-      try {
-        player.selectTrack(`${id}`);
-        this.internalSubtitleId = id;
-      } catch (err) {
-        Logger.warn('IjkVideoEngine', `应用字幕失败: ${id}`);
-      }
-    } else if (id >= 0) {
-      // 内嵌 PGS：ffp 可能已按"最佳流"自动开了这条字幕，显式关掉
-      try {
-        player.deselectTrack(`${id}`);
-      } catch (err) {
-        Logger.debug('IjkVideoEngine', '关闭自动字幕失败');
-      }
-      this.internalSubtitleId = -1;
-    } else {
-      // 关闭 / 外挂字幕：ffp 同样会按最佳流自动打开一条内嵌字幕轨（白白占解码），
-      // 这里逐条 deselect 掉内嵌字幕流；未选中的流 deselect 无副作用
-      this.deselectAllEmbedded(player);
-    }
-  }
-
-  /** 关闭全部内嵌字幕流（用于关闭/外挂字幕场景），失败忽略 */
-  private deselectAllEmbedded(player: IjkMediaPlayer): void {
-    for (const track of this.subtitleTracks) {
-      if (track.id < 0) {
-        continue;
-      }
-      try {
-        player.deselectTrack(`${track.id}`);
-      } catch (err) {
-        Logger.debug('IjkVideoEngine', `关闭内嵌字幕失败: ${track.id}`);
-      }
-    }
-    this.internalSubtitleId = -1;
   }
 
   /** 以当前进度重新打开播放器 */
@@ -647,74 +569,15 @@ export class IjkVideoEngine {
   }
 
   /**
-   * 页面统一字幕选择入口：
-   *  - 内嵌文本轨（id >= 0 且 kind=TEXT）：调 ijk selectTrack 并 seek 回当前进度重新排队字幕包；
-   *  - 其他（关闭 / 外挂 / 内嵌 PGS）：deselect 内嵌轨，渲染交给 SubtitleManager。
-   * 返回 true 表示选中了内嵌文本轨（引擎接管渲染）。
+   * 页面统一字幕选择入口：引擎不 selectTrack、不解析、不渲染任何字幕轨，
+   * 这里只记录统一 id，保证 reload/重开播放器后菜单状态不丢。
+   * 真正加载与渲染全部由 SubtitleManager 完成。
    */
-  setSubtitleSelection(id: number): boolean {
-    const player: IjkMediaPlayer | null = this.player;
+  setSubtitleSelection(id: number): void {
     this.selectedSubtitleId = id;
     this.state.selectedSubtitleId = id;
     this.state.subtitleText = '';
-    if (player === null) {
-      this.emit();
-      return false;
-    }
-    if (this.isEngineTextTrack(id)) {
-      if (!this.prepared) {
-        this.emit();
-        return true;
-      }
-      // 重复选中同一条：ijk 会拒绝重复 selectTrack 并抛错，直接跳过，
-      // 否则异常会吞掉后面的 seek，界面看着"没反应"
-      if (this.internalSubtitleId === id) {
-        this.emit();
-        return true;
-      }
-      try {
-        // 文本轨切换到文本轨：先关掉上一条，避免两条内嵌字幕同时回调
-        if (this.internalSubtitleId >= 0) {
-          this.deselectInternalSubtitle(player);
-        }
-        player.selectTrack(`${id}`);
-        this.internalSubtitleId = id;
-        // 128MB 预读早已把当前字幕包读走丢弃；切轨不会回补，必须 seek 回当前
-        // 时间点让 demux 重新排队字幕包，否则要等下一句字幕才出现
-        this.seekTo(this.state.positionMs);
-        this.emit();
-        return true;
-      } catch (err) {
-        Logger.warn('IjkVideoEngine', `切换字幕失败: ${id}`);
-        this.emit();
-        return true;
-      }
-    }
-    // 内嵌 PGS 也要关掉 ijk 侧可能已打开的字幕流（id 同样是流索引）；
-    // 若此前开着内嵌文本轨，那条必须一并 deselect——不能只在 id 不同时关，
-    // 否则文本会和 PGS 同时出，或留下一条白占解码的轨
-    this.deselectInternalSubtitle(player);
-    if (id >= 0 && this.prepared) {
-      try {
-        player.deselectTrack(`${id}`);
-      } catch (err) {
-        Logger.debug('IjkVideoEngine', '关闭图形字幕流失败');
-      }
-    }
     this.emit();
-    return false;
-  }
-
-  private deselectInternalSubtitle(player: IjkMediaPlayer): void {
-    if (this.internalSubtitleId < 0) {
-      return;
-    }
-    try {
-      player.deselectTrack(`${this.internalSubtitleId}`);
-    } catch (err) {
-      Logger.debug('IjkVideoEngine', '取消字幕失败');
-    }
-    this.internalSubtitleId = -1;
   }
 
   private showNotice(text: string): void {
@@ -728,23 +591,6 @@ export class IjkVideoEngine {
       this.state.notice = '';
       this.emit();
     }, 6000);
-  }
-
-  static cleanTimedText(raw: string): string {
-    if (raw === undefined || raw === null) {
-      return '';
-    }
-    let out: string = '';
-    for (let i = 0; i < raw.length; i++) {
-      const code: number = raw.charCodeAt(i);
-      if (code === 0) {
-        break;
-      }
-      if (code >= 32 || code === 10 || code === 13 || code === 9) {
-        out += raw.charAt(i);
-      }
-    }
-    return out.trim();
   }
 
   durationMs(): number {
@@ -767,7 +613,6 @@ export class IjkVideoEngine {
     this.prepared = false;
     this.wantPlaying = true;
     this.stallReloads = 0;
-    this.internalSubtitleId = -1;
     this.surfaceId = '';
     this.hdrType = 0;
     this.state.subtitleText = '';

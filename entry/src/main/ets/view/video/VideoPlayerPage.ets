@@ -15,7 +15,7 @@ import { ClientByteReader } from '../../media/ClientByteReader';
 import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { KeyCode } from '@kit.InputKit';
-import { deviceInfo } from '@kit.BasicServicesKit';
+import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
@@ -71,6 +71,8 @@ export struct VideoPlayerPage {
   private opened: boolean = false;
   private usedStream: boolean = false;
   private landscapeRequested: boolean = false;
+  /** 窗口常亮当前状态：进度每 500ms 触发一次状态同步，不能每次都调窗口接口 */
+  private screenOn: boolean = false;
   private disposed: boolean = false;
   private pcrProbeTimer: number = -1;
   private pcrProbeAttempts: number = 0;
@@ -139,6 +141,8 @@ export struct VideoPlayerPage {
     this.ijkEngine.onChange((state: VideoState) => {
       this.applyState(state);
     });
+    // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
+    this.setKeepScreenOn(true);
     WindowTheme.immersive('#000000');
     this.enterLandscape();
   }
@@ -149,6 +153,8 @@ export struct VideoPlayerPage {
 
   private applyState(state: VideoState): void {
     this.videoState = state;
+    // 播放中（含缓冲、起播加载）保持亮屏；暂停、播完、出错后恢复系统息屏，避免常亮耗电
+    this.setKeepScreenOn(state.playing || state.buffering || (state.loading && state.error === null));
     // 字幕轨表与选中项以 SubtitleManager 为唯一事实来源：引擎快照里的
     // subtitleTracks 在 open 之前是空的，直接采用会把菜单刷没
     this.syncSubtitleState();
@@ -233,6 +239,7 @@ export struct VideoPlayerPage {
     this.pgsRequestSeq++;
     this.pgsLayers = [];
     this.pgsDisplayIndex = -1;
+    this.setKeepScreenOn(false);
     this.exitLandscape();
     WindowTheme.exitImmersive();
   }
@@ -254,6 +261,33 @@ export struct VideoPlayerPage {
       Logger.info('VideoPlayerPage', '已切换为横屏');
     } catch (err) {
       Logger.warn('VideoPlayerPage', '切换横屏失败');
+    }
+  }
+
+  /**
+   * 播放期间保持亮屏：不主动设置的话系统按默认超时（常见 30s）直接息屏。
+   * 幂等：进度轮询每 500ms 同步一次状态，只有目标值变化时才请求窗口。
+   */
+  private setKeepScreenOn(keep: boolean): void {
+    if (keep === this.screenOn) {
+      return;
+    }
+    const stage: window.WindowStage | null = this.container.windowStage();
+    if (stage === null) {
+      // 窗口还没挂上：不记录目标值，下次状态同步会重试
+      return;
+    }
+    this.screenOn = keep;
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      win.setWindowKeepScreenOn(keep).catch((err: BusinessError) => {
+        // 失败时回退记录，下一次状态变化会重试
+        this.screenOn = !keep;
+        Logger.warn('VideoPlayerPage', `设置窗口常亮失败 keep=${keep} code=${err.code}`);
+      });
+    } catch (err) {
+      this.screenOn = !keep;
+      Logger.warn('VideoPlayerPage', '获取主窗口失败（常亮设置）');
     }
   }
 
@@ -322,6 +356,8 @@ export struct VideoPlayerPage {
     this.opened = true;
     const source: FileSource | null = this.container.findSource(this.param.sourceId);
     if (source === null) {
+      // 打开失败不会有引擎状态回调，手动结束"起播保活"
+      this.setKeepScreenOn(false);
       return;
     }
     try {
@@ -374,6 +410,8 @@ export struct VideoPlayerPage {
       }
     } catch (err) {
       Logger.error('VideoPlayerPage', '打开视频失败', err as Error);
+      // 引擎没有起来，不会有状态回调；否则亮屏会一直保持到退出页面
+      this.setKeepScreenOn(false);
     }
   }
 
@@ -398,8 +436,9 @@ export struct VideoPlayerPage {
   }
 
   /**
-   * 统一字幕选择入口：内嵌文本轨交给引擎（selectTrack + timedText），
-   * 外挂文本 / 外挂 SUP / 内嵌 PGS 全部走 SubtitleManager.activate 加载资源。
+   * 统一字幕选择入口：所有字幕（内嵌文本/PGS、外挂文本/SUP）都走
+   * SubtitleManager.activate 加载资源，页面按进度统一渲染；
+   * 引擎只记录选中 id，不参与字幕解码。
    * 激活结果统一写回 videoState.selectedSubtitleId 与菜单勾选。
    */
   private handleSubtitleSelect(id: number): void {
@@ -412,8 +451,8 @@ export struct VideoPlayerPage {
     // 内嵌 PGS 要整文件扫描，用户很可能等不及又换了一条（或干脆关掉）；
     // 旧任务返回时不能再去改状态，否则会把新选择的状态/勾选冲掉
     const seq: number = ++this.subtitleSelectSeq;
-    // 引擎侧先切换：内嵌文本轨 selectTrack（并 seek 回补字幕包），
-    // 关闭/外挂/内嵌 PGS 一律 deselect（引擎会按 kind 区分，不会误开图形字幕流）
+    // 引擎只记录选中状态；所有字幕轨都不再交给 ijk 解码（timedText 对零时长
+    // 字幕包只显示一帧，PGS 也无法渲染）
     this.ijkEngine.setSubtitleSelection(id);
     this.videoState.selectedSubtitleId = id;
     this.subtitlePreparing = false;
@@ -421,10 +460,9 @@ export struct VideoPlayerPage {
     this.subtitleNotice = '';
     // 切换瞬间先撤掉旧 PGS 图层：activate 会释放旧资源，避免界面上残留已释放的 PixelMap
     this.hidePgsOverlay();
-    const preparing: boolean = id !== SubtitleIds.OFF &&
-      (SubtitleIds.isExternal(id) || this.isBitmapTrack(id));
+    const preparing: boolean = id !== SubtitleIds.OFF;
     if (preparing) {
-      // 外挂/图形字幕需要 IO、解析甚至整文件提取，先给"准备中"反馈
+      // 文本字幕要读取/解析，内嵌文本与内嵌 PGS 还要整文件扫描，先给"准备中"反馈
       this.subtitlePreparing = true;
     }
     this.subtitleManager.activate(id).then((result: string) => {
@@ -487,10 +525,10 @@ export struct VideoPlayerPage {
     return track !== null && track.kind === SubtitleKind.BITMAP;
   }
 
-  /** 外挂文本字幕当前应显示的文本；内嵌轨（引擎渲染）与关闭状态返回空 */
+  /** 文本字幕当前应显示的文本；关闭状态与图形字幕返回空 */
   private pickExternalText(): string {
     const id: number = this.subtitleManager.active();
-    if (id === SubtitleIds.OFF || id >= 0) {
+    if (id === SubtitleIds.OFF || this.isBitmapTrack(id)) {
       return '';
     }
     return this.subtitleManager.textAt(this.videoState.positionMs);
@@ -686,11 +724,11 @@ export struct VideoPlayerPage {
         .height('100%')
         .hitTestBehavior(HitTestMode.Transparent)
 
-        // 字幕层：内嵌文本由引擎回调，外挂文本由 SubtitleManager 按进度解析；
-        // 两者取并集显示，贴近底部、避开工具栏
-        if (this.videoState.subtitleText.length > 0 || this.externalSubtitleText.length > 0) {
+        // 字幕层：所有文本字幕（内嵌/外挂）都由 SubtitleManager 按进度解析，
+        // 统一在此渲染；贴近底部、避开工具栏
+        if (this.externalSubtitleText.length > 0) {
           Column() {
-            Text(this.externalSubtitleText.length > 0 ? this.externalSubtitleText : this.videoState.subtitleText)
+            Text(this.externalSubtitleText)
               .fontSize(17)
               .fontColor(Color.White)
               .textAlign(TextAlign.Center)
