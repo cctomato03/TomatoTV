@@ -237,15 +237,20 @@ export class Smb2Client {
       (resolve: (value: Smb2Header) => void, reject: (reason?: Object) => void) => {
         this.pending.set(messageId, new PendingResponse(resolve, reject));
       });
-    // 超时保护：避免服务端无响应时页面永久转圈
+    // 超时保护：必须 reject 掉等待者，只删除 pending 会让 await promise 永远挂起，
+    // 上层（尤其是经本地回环代理转发的 FFmpeg 整片扫描）就再也拿不到结果
     const timeout: number = setTimeout(() => {
-      if (this.pending.delete(messageId)) {
+      const waiter: PendingResponse | undefined = this.pending.get(messageId);
+      if (waiter !== undefined) {
+        this.pending.delete(messageId);
         Logger.warn('Smb2Client', `${Smb2Client.commandName(command)} 响应超时`);
+        waiter.reject(new FsError(FsErrorKind.NETWORK, 'SMB 响应超时'));
       }
     }, 20000);
     try {
       await this.tcp.send({ data: framed.buffer as ArrayBuffer });
     } catch (err) {
+      clearTimeout(timeout);
       this.pending.delete(messageId);
       throw new FsError(FsErrorKind.NETWORK, 'SMB 发送失败');
     }

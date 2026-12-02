@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -81,12 +82,34 @@ bool IsHdr(const AVCodecParameters *par) {
     return par->color_trc == AVCOL_TRC_SMPTE2084 || par->color_trc == AVCOL_TRC_ARIB_STD_B67;
 }
 
+/**
+ * 提取任务的"代"：JS 侧每次切换/取消字幕都会 +1。
+ * 正在跑的旧任务在下一次 interrupt 检查时退出，避免切轨后旧任务继续整文件扫描，
+ * 长期占用 libuv 工作线程与网络连接（线程池默认只有 4 个 worker，新任务会被拖到超时）。
+ */
+std::atomic<uint32_t> g_extractGeneration{0};
+
+struct InterruptState {
+    int64_t deadline;
+    /** probe 不参与取消，只受 deadline 约束 */
+    bool cancellable;
+    /** 创建任务时捕获的代 */
+    uint32_t generation;
+};
+
 int InterruptCallback(void *opaque) {
     if (opaque == nullptr) {
         return 0;
     }
-    int64_t deadline = *static_cast<int64_t *>(opaque);
-    return av_gettime_relative() > deadline ? 1 : 0;
+    auto *state = static_cast<InterruptState *>(opaque);
+    if (av_gettime_relative() > state->deadline) {
+        return 1;
+    }
+    if (state->cancellable &&
+        state->generation != g_extractGeneration.load(std::memory_order_relaxed)) {
+        return 1;
+    }
+    return 0;
 }
 
 #define FFPROBE_LOG_DOMAIN 0x0001
@@ -132,9 +155,9 @@ std::string DoProbe(const std::string &url) {
         avformat_network_deinit();
         return std::string();
     }
-    int64_t deadline = av_gettime_relative() + PROBE_TIMEOUT_US;
+    InterruptState interrupt{av_gettime_relative() + PROBE_TIMEOUT_US, false, 0};
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
 
     AVDictionary *options = nullptr;
     ApplyOpenOptions(&options);
@@ -149,7 +172,7 @@ std::string DoProbe(const std::string &url) {
         return std::string();
     }
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
     ret = avformat_find_stream_info(fmt, nullptr);
     if (ret < 0) {
         LogPrint("probe 探测流信息失败 ret=%d", ret);
@@ -217,6 +240,8 @@ struct ExtractContext {
     std::string url;
     std::string outputPath;
     int streamIndex = -1;
+    /** 任务创建时捕获的提取代；JS 侧取消后与全局代不一致即中止 */
+    uint32_t generation = 0;
     std::string result;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -280,16 +305,20 @@ napi_value ProbeTracksAsync(napi_env env, napi_callback_info info) {
  * 重排为标准 .sup 记录流（13 字节头：PG + PTS + DTS + type + len）写入 outputPath。
  * 成功 resolve outputPath，失败 resolve 空串。
  */
-std::string DoExtractPgs(const std::string &url, const std::string &outputPath, int streamIndex) {
+std::string DoExtractPgs(const std::string &url, const std::string &outputPath, int streamIndex,
+    uint32_t generation) {
+    if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
+        return std::string();
+    }
     avformat_network_init();
     AVFormatContext *fmt = avformat_alloc_context();
     if (fmt == nullptr) {
         avformat_network_deinit();
         return std::string();
     }
-    int64_t deadline = av_gettime_relative() + EXTRACT_TIMEOUT_US;
+    InterruptState interrupt{av_gettime_relative() + EXTRACT_TIMEOUT_US, true, generation};
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
 
     AVDictionary *options = nullptr;
     ApplyOpenOptions(&options);
@@ -304,7 +333,7 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
         return std::string();
     }
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
     // TS/M2TS 不探测时 codecpar 不完整，按索引取流可能拿不到目标
     ret = avformat_find_stream_info(fmt, nullptr);
     if (ret < 0) {
@@ -359,6 +388,7 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
         if (readRet < 0) {
             break;
         }
+        bool wroteSegment = false;
         if (pkt->stream_index == target->index && pkt->size >= 3 && pkt->data != nullptr) {
             int64_t pts = pkt->pts != AV_NOPTS_VALUE
                 ? av_rescale_q(pkt->pts, target->time_base, supTimeBase) : 0;
@@ -405,6 +435,7 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
                         break;
                     }
                     wroteAny = true;
+                    wroteSegment = true;
                 }
                 data += segmentLength + 3;
                 remaining -= segmentLength + 3;
@@ -413,6 +444,10 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
         av_packet_unref(pkt);
         if (ioError) {
             break;
+        }
+        if (wroteSegment) {
+            // 立即落盘：JS 侧一边扫描一边按增量解析已写出的记录，不必等整文件扫完
+            fflush(out);
         }
     }
     if (pkt != nullptr) {
@@ -426,6 +461,11 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
     avformat_close_input(&fmt);
     avformat_network_deinit();
 
+    if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
+        // 用户已切走：删掉半成品，绝不能把截断的记录流当成功结果
+        remove(outputPath.c_str());
+        return std::string();
+    }
     if (ioError || !flushOk || !wroteAny) {
         // 失败时删除半成品，避免上层复用一份截断的字幕缓存
         remove(outputPath.c_str());
@@ -637,17 +677,23 @@ std::string BuildSrt(std::vector<TextCueItem> &items) {
  * 内嵌文本字幕提取：只做 demux，把目标轨道的包转换成 SRT 文本返回。
  * ijkplayer 的 timedText 通路对 MKV 无时长文本包处理有缺陷（一句只显示一帧就被清空），
  * 因此统一抽成 SRT 交给页面侧解析渲染。
+ * outputPath 非空时同步写增量 SRT（每定稿一句 flush 一次），页面侧可边扫描边显示；
+ * 扫描结束后仍以返回值（完整 SRT）为准。
  */
-std::string DoExtractText(const std::string &url, int streamIndex) {
+std::string DoExtractText(const std::string &url, int streamIndex, const std::string &outputPath,
+    uint32_t generation) {
+    if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
+        return std::string();
+    }
     avformat_network_init();
     AVFormatContext *fmt = avformat_alloc_context();
     if (fmt == nullptr) {
         avformat_network_deinit();
         return std::string();
     }
-    int64_t deadline = av_gettime_relative() + EXTRACT_TIMEOUT_US;
+    InterruptState interrupt{av_gettime_relative() + EXTRACT_TIMEOUT_US, true, generation};
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
 
     AVDictionary *options = nullptr;
     ApplyOpenOptions(&options);
@@ -662,7 +708,7 @@ std::string DoExtractText(const std::string &url, int streamIndex) {
         return std::string();
     }
     fmt->interrupt_callback.callback = InterruptCallback;
-    fmt->interrupt_callback.opaque = &deadline;
+    fmt->interrupt_callback.opaque = &interrupt;
     ret = avformat_find_stream_info(fmt, nullptr);
     if (ret < 0) {
         LogPrint("文本字幕探测流信息失败 ret=%d", ret);
@@ -701,6 +747,74 @@ std::string DoExtractText(const std::string &url, int streamIndex) {
     DiscardOtherStreams(fmt, target);
 
     std::vector<TextCueItem> items;
+    items.reserve(1024);
+    FILE *out = outputPath.empty() ? nullptr : fopen(outputPath.c_str(), "wb");
+    size_t writtenBytes = 0;
+    int64_t emittedCount = 0;
+    TextCueItem pendingCue = {0, 0, std::string()};
+    bool hasPending = false;
+
+    // 定稿一句并写入增量文件：最后一句的时长要等下一句起点才能确定，
+    // 所以调用方传入下一句起点；规则与 BuildSrt 完全一致
+    auto emitCue = [&](const TextCueItem &cue, int64_t nextStartMs) {
+        if (out == nullptr || writtenBytes >= static_cast<size_t>(MAX_TEXT_OUTPUT_BYTES)) {
+            return;
+        }
+        int64_t endMs = cue.startMs + (cue.durationMs > 0 ? cue.durationMs : 0);
+        if (endMs <= cue.startMs) {
+            endMs = nextStartMs > cue.startMs ? nextStartMs : cue.startMs + DEFAULT_CUE_MS;
+            if (endMs <= cue.startMs) {
+                endMs = cue.startMs + DEFAULT_CUE_MS;
+            }
+        }
+        if (endMs - cue.startMs > MAX_CUE_SPAN_MS) {
+            endMs = cue.startMs + MAX_CUE_SPAN_MS;
+        }
+        std::string block;
+        char indexBuffer[32] = {0};
+        snprintf(indexBuffer, sizeof(indexBuffer), "%lld", static_cast<long long>(emittedCount + 1));
+        block += indexBuffer;
+        block += "\n";
+        block += FormatSrtTime(cue.startMs);
+        block += " --> ";
+        block += FormatSrtTime(endMs);
+        block += "\n";
+        block += cue.text;
+        block += "\n\n";
+        if (block.size() >= static_cast<size_t>(MAX_TEXT_OUTPUT_BYTES) - writtenBytes) {
+            return;
+        }
+        if (fwrite(block.data(), 1, block.size(), out) != block.size()) {
+            return;
+        }
+        // 立即刷新：页面侧每隔几百毫秒读一次增量
+        fflush(out);
+        writtenBytes += block.size();
+        emittedCount++;
+    };
+
+    auto acceptCue = [&](const TextCueItem &cue) {
+        if (hasPending) {
+            int64_t prevEnd = pendingCue.startMs +
+                (pendingCue.durationMs > 0 ? pendingCue.durationMs : DEFAULT_CUE_MS);
+            if (pendingCue.text == cue.text && cue.startMs >= pendingCue.startMs &&
+                cue.startMs <= prevEnd + 300) {
+                // 同句重复包（MKV 常见）：沿用 BuildSrt 的合并规则
+                if (pendingCue.durationMs <= 0) {
+                    int64_t cueEnd = cue.startMs + (cue.durationMs > 0 ? cue.durationMs : DEFAULT_CUE_MS);
+                    pendingCue.durationMs = cueEnd - pendingCue.startMs;
+                }
+            } else {
+                emitCue(pendingCue, cue.startMs);
+                pendingCue = cue;
+            }
+        } else {
+            pendingCue = cue;
+            hasPending = true;
+        }
+        items.push_back(cue);
+    };
+
     AVPacket *pkt = av_packet_alloc();
     const AVRational msTimeBase = {1, 1000};
     int64_t lastPtsMs = 0;
@@ -724,7 +838,7 @@ std::string DoExtractText(const std::string &url, int streamIndex) {
                 }
                 int64_t durationMs = pkt->duration > 0
                     ? av_rescale_q(pkt->duration, target->time_base, msTimeBase) : 0;
-                items.push_back({startMs, durationMs, text});
+                acceptCue({startMs, durationMs, text});
                 lastPtsMs = startMs;
             }
         }
@@ -737,19 +851,43 @@ std::string DoExtractText(const std::string &url, int streamIndex) {
     if (pkt != nullptr) {
         av_packet_free(&pkt);
     }
+    if (hasPending) {
+        emitCue(pendingCue, pendingCue.startMs + DEFAULT_CUE_MS);
+    }
+    if (out != nullptr) {
+        fclose(out);
+        out = nullptr;
+    }
     if (readRet < 0 && readRet != AVERROR_EOF) {
         LogPrint("文本字幕读取中断 ret=%d", readRet);
     }
-    LogPrint("文本字幕提取结束 stream=%d 条目=%d", target->index, static_cast<int>(items.size()));
+    LogPrint("文本字幕提取结束 stream=%d 条目=%d 已写出=%d", target->index,
+             static_cast<int>(items.size()), static_cast<int>(emittedCount));
     avformat_close_input(&fmt);
     avformat_network_deinit();
 
-    return items.empty() ? std::string() : BuildSrt(items);
+    if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
+        // 用户已切走：删掉半成品，不能当成功结果缓存
+        if (!outputPath.empty()) {
+            remove(outputPath.c_str());
+        }
+        return std::string();
+    }
+    if (items.empty()) {
+        if (!outputPath.empty()) {
+            remove(outputPath.c_str());
+        }
+        return std::string();
+    }
+    return BuildSrt(items);
 }
 
 struct ExtractTextContext {
     std::string url;
+    /** 非空时同步写增量 SRT，页面侧可边扫描边显示 */
+    std::string outputPath;
     int streamIndex = -1;
+    uint32_t generation = 0;
     std::string result;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -758,7 +896,7 @@ struct ExtractTextContext {
 void ExecuteExtractText(napi_env env, void *data) {
     auto *ctx = static_cast<ExtractTextContext *>(data);
     if (ctx != nullptr) {
-        ctx->result = DoExtractText(ctx->url, ctx->streamIndex);
+        ctx->result = DoExtractText(ctx->url, ctx->streamIndex, ctx->outputPath, ctx->generation);
     }
 }
 
@@ -779,18 +917,27 @@ void CompleteExtractText(napi_env env, napi_status status, void *data) {
 }
 
 napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
-    size_t argc = 2;
-    napi_value argv[2] = {nullptr, nullptr};
+    size_t argc = 3;
+    napi_value argv[3] = {nullptr, nullptr, nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
 
     napi_value promise = nullptr;
     napi_deferred deferred = nullptr;
     napi_create_promise(env, &deferred, &promise);
     char url[8192] = {0};
+    char path[1024] = {0};
     size_t urlLen = 0;
+    size_t pathLen = 0;
     int32_t streamIndex = -1;
     if (argc >= 2) {
         napi_get_value_int32(env, argv[1], &streamIndex);
+    }
+    if (argc >= 3) {
+        // 增量输出路径可选：传了才写 .part 文件，页面侧自己轮询
+        size_t parsedLen = 0;
+        if (napi_get_value_string_utf8(env, argv[2], path, sizeof(path) - 1, &parsedLen) == napi_ok) {
+            pathLen = parsedLen;
+        }
     }
     if (argc < 2 ||
         napi_get_value_string_utf8(env, argv[0], url, sizeof(url) - 1, &urlLen) != napi_ok ||
@@ -803,7 +950,9 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
 
     auto *ctx = new ExtractTextContext();
     ctx->url = std::string(url, urlLen);
+    ctx->outputPath = std::string(path, pathLen);
     ctx->streamIndex = streamIndex;
+    ctx->generation = g_extractGeneration.load(std::memory_order_relaxed);
     ctx->deferred = deferred;
     napi_value resourceName = nullptr;
     napi_create_string_utf8(env, "extractTextAsync", NAPI_AUTO_LENGTH, &resourceName);
@@ -815,7 +964,7 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
 void ExecuteExtractPgs(napi_env env, void *data) {
     auto *ctx = static_cast<ExtractContext *>(data);
     if (ctx != nullptr) {
-        ctx->result = DoExtractPgs(ctx->url, ctx->outputPath, ctx->streamIndex);
+        ctx->result = DoExtractPgs(ctx->url, ctx->outputPath, ctx->streamIndex, ctx->generation);
     }
 }
 
@@ -866,12 +1015,26 @@ napi_value ExtractPgsAsync(napi_env env, napi_callback_info info) {
     ctx->url = std::string(url, urlLen);
     ctx->outputPath = std::string(path, pathLen);
     ctx->streamIndex = streamIndex;
+    ctx->generation = g_extractGeneration.load(std::memory_order_relaxed);
     ctx->deferred = deferred;
     napi_value resourceName = nullptr;
     napi_create_string_utf8(env, "extractPgsAsync", NAPI_AUTO_LENGTH, &resourceName);
     napi_create_async_work(env, nullptr, resourceName, ExecuteExtractPgs, CompleteExtractPgs, ctx, &ctx->work);
     napi_queue_async_work(env, ctx->work);
     return promise;
+}
+
+/**
+ * 取消所有正在进行的字幕提取：已排队/正在扫描的旧任务在下一次 interrupt
+ * 检查（打开、读包）时中止，并删除各自的半成品文件。
+ * 切轨/关闭字幕时由页面侧调用，避免旧任务长期占用线程池与网络连接。
+ */
+napi_value CancelExtraction(napi_env env, napi_callback_info info) {
+    (void) info;
+    g_extractGeneration.fetch_add(1, std::memory_order_relaxed);
+    napi_value result = nullptr;
+    napi_get_undefined(env, &result);
+    return result;
 }
 
 /**
@@ -933,6 +1096,7 @@ napi_value Init(napi_env env, napi_value exports) {
         {"probeTracksAsync", nullptr, ProbeTracksAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"extractPgsAsync", nullptr, ExtractPgsAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"extractTextAsync", nullptr, ExtractTextAsync, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"cancelExtraction", nullptr, CancelExtraction, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"configureHdrWindow", nullptr, ConfigureHdrWindow, nullptr, nullptr, nullptr, napi_default, nullptr}
     };
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);

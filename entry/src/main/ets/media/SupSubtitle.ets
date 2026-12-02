@@ -80,6 +80,9 @@ const MAX_LAYER_PIXELS: number = 4 * 1024 * 1024;
 const MAX_RLE_BYTES: number = 8 * 1024 * 1024;
 // 每解析这么多条记录让出一次事件循环：既保证加载动画流畅，又避免大文件解析过慢
 const PARSE_YIELD_RECORDS: number = 512;
+// 渐进解析（文件仍在写入）时，扫到的最新字幕帧落后播放进度超过该值就先不显示：
+// 扫描刚开始时只有影片开头的帧，继续挂在画面上会造成严重不同步
+const PGS_PROGRESSIVE_LAG_MS: number = 60 * 1000;
 
 const BT601_R_CR: number = 1634;
 const BT601_G_CB: number = 401;
@@ -130,6 +133,14 @@ export class SupSubtitle {
   private lastRequested: number = -1;
   private lastDisplayed: number = -1;
 
+  /** 渐进解析：.sup 文件仍在被 native 追加写入，可反复 syncFromFile 增量解析 */
+  private progressive: boolean = false;
+  /** 下一条待解析记录的文件偏移（只提交完整记录，保证追加写入期间状态一致） */
+  private parseOffset: number = 0;
+  private recordCount: number = 0;
+  /** 遇到非法记录头：停止继续解析，但已解析出的帧仍然可用 */
+  private broken: boolean = false;
+
   constructor(fd: number, fallbackWidth: number, fallbackHeight: number) {
     this.fd = fd;
     this.cacheBuffer = new ArrayBuffer(READ_CACHE_BYTES);
@@ -141,12 +152,20 @@ export class SupSubtitle {
     }
   }
 
+  /**
+   * 接管 fd 但不解析：供渐进模式使用（文件仍在写入）。
+   * 调用方负责反复调用 syncFromFile 增量解析，并在结束时 release。
+   */
+  static create(fd: number, fallbackWidth: number, fallbackHeight: number): SupSubtitle {
+    return new SupSubtitle(fd, fallbackWidth, fallbackHeight);
+  }
+
   /** 接管 fd（成功或失败都会关闭），解析失败返回 null */
   static async open(fd: number, fallbackWidth: number, fallbackHeight: number): Promise<SupSubtitle | null> {
     const parser: SupSubtitle = new SupSubtitle(fd, fallbackWidth, fallbackHeight);
     let ok: boolean = false;
     try {
-      ok = await parser.parse();
+      ok = await parser.parseAll();
     } catch (err) {
       Logger.warn('SupSubtitle', `解析 .sup 异常: ${(err as Error).message}`);
     }
@@ -160,6 +179,34 @@ export class SupSubtitle {
     Logger.info('SupSubtitle',
       `PGS 字幕就绪 帧数=${parser.displays.length} 画布=${parser.canvasWidth}x${parser.canvasHeight}`);
     return parser;
+  }
+
+  /** 文件仍在增长时置 true：只解析已完整落盘的记录，并限制显示明显落后的旧帧 */
+  setProgressive(enabled: boolean): void {
+    this.progressive = enabled;
+  }
+
+  isReleased(): boolean {
+    return this.released;
+  }
+
+  /** 是否已解析到至少一帧真正可显示的字幕（空白清除帧不算） */
+  hasContent(): boolean {
+    for (const display of this.displays) {
+      if (display.palette !== null && display.objects.length > 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * 从上次停下的位置继续读取并解析 .sup 记录，可反复调用。
+   * 只有整条记录（13 字节头 + 段数据末字节）都已存在于文件中才提交解析状态，
+   * 因此 native 仍在追加写入时调用不会把半条记录解析坏。
+   */
+  async syncFromFile(): Promise<boolean> {
+    return await this.parseRecords();
   }
 
   /** 当前时刻应显示的帧序号；-1 表示无字幕（含空白帧） */
@@ -230,25 +277,38 @@ export class SupSubtitle {
   // .sup 解析
   // ------------------------------------------------------------------
 
-  private async parse(): Promise<boolean> {
+  /**
+   * 增量解析循环：从 parseOffset 起逐条读取记录。
+   * 记录不完整（文件还没写到）时直接返回，等下一次 syncFromFile；
+   * 返回 true 表示本次调用正常结束，false 表示解析器已释放。
+   */
+  private async parseRecords(): Promise<boolean> {
     const header: Uint8Array = new Uint8Array(RECORD_HEADER_BYTES);
-    let offset: number = 0;
+    const tail: Uint8Array = new Uint8Array(1);
     let records: number = 0;
-    while (!this.released) {
+    while (!this.released && !this.broken) {
+      const offset: number = this.parseOffset;
       if (!this.readInto(offset, RECORD_HEADER_BYTES, header, 0)) {
-        break;
+        return true;
       }
       const magic: number = SupSubtitle.be16(header, 0);
       if (magic !== SUP_PGS_MAGIC) {
-        if (records === 0) {
+        if (this.recordCount === 0) {
           Logger.warn('SupSubtitle', `非法 .sup 文件头: 0x${magic.toString(16)}`);
         }
-        break;
+        this.broken = true;
+        return true;
       }
       const pts: number = SupSubtitle.be32(header, 2);
       const segmentType: number = header[10];
       const segmentLength: number = SupSubtitle.be16(header, 11);
       const payloadOffset: number = offset + RECORD_HEADER_BYTES;
+      const recordEnd: number = payloadOffset + segmentLength;
+      // 整条记录必须已完整落盘才能动解析状态：末字节可读即证明记录完整
+      //（native 严格顺序追加，已写入的字节永远是文件前缀）
+      if (!this.readInto(recordEnd - 1, 1, tail, 0)) {
+        return true;
+      }
       const startMs: number = Math.round(pts / 90);
 
       if (segmentType === PGS_SEGMENT_PCS) {
@@ -262,13 +322,20 @@ export class SupSubtitle {
       }
       // WDS 与未知段直接跳过
 
-      offset = payloadOffset + segmentLength;
+      this.parseOffset = recordEnd;
+      this.recordCount++;
       records++;
       if ((records % PARSE_YIELD_RECORDS) === 0) {
         await this.yieldToUi();
       }
     }
-    return records > 0 && this.displays.length > 0;
+    return !this.released;
+  }
+
+  private async parseAll(): Promise<boolean> {
+    await this.parseRecords();
+    // 末尾的非法/截断数据不否定已解析出的帧（与旧的一次性解析行为一致）
+    return this.recordCount > 0 && this.displays.length > 0;
   }
 
   /** PCS：画布尺寸、调色板 id 与对象摆放 */
@@ -823,6 +890,14 @@ export class SupSubtitle {
         low = mid + 1;
       } else {
         high = mid - 1;
+      }
+    }
+    if (found >= 0 && this.progressive) {
+      // 渐进解析还没扫到这个时间点：落后太多的旧帧绝不能继续显示，
+      // 宁可不显示，等 native 的扫描追上播放进度
+      const lag: number = positionMs - this.displays[found].startMs;
+      if (lag > PGS_PROGRESSIVE_LAG_MS) {
+        return -1;
       }
     }
     return found;
