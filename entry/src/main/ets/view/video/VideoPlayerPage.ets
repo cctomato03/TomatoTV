@@ -71,6 +71,8 @@ export struct VideoPlayerPage {
   private opened: boolean = false;
   private usedStream: boolean = false;
   private landscapeRequested: boolean = false;
+  /** 是否真正进入全屏（旋转到横屏铺满）。非全屏（如智慧屏/2in1 宽窗）不隐藏状态栏 */
+  private fullscreen: boolean = false;
   /** 窗口常亮当前状态：进度每 500ms 触发一次状态同步，不能每次都调窗口接口 */
   private screenOn: boolean = false;
   private disposed: boolean = false;
@@ -143,8 +145,20 @@ export struct VideoPlayerPage {
     });
     // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
     this.setKeepScreenOn(true);
-    WindowTheme.immersive('#000000');
+    this.fullscreen = VideoPlayerPage.goesFullscreen();
+    // 只有真正全屏（手机/平板旋转横屏）才隐藏状态栏；智慧屏/2in1 保持状态栏可见
+    if (this.fullscreen) {
+      WindowTheme.immersive('#000000');
+    } else {
+      WindowTheme.dark('#000000');
+    }
     this.enterLandscape();
+  }
+
+  /** 手机/平板会旋转到横屏全屏；智慧屏与 2in1 本身是宽窗，视为非全屏 */
+  private static goesFullscreen(): boolean {
+    const type: string = deviceInfo.deviceType;
+    return type !== 'tv' && type !== '2in1';
   }
 
   private showHdrNotice(): void {
@@ -241,7 +255,11 @@ export struct VideoPlayerPage {
     this.pgsDisplayIndex = -1;
     this.setKeepScreenOn(false);
     this.exitLandscape();
-    WindowTheme.exitImmersive();
+    if (this.fullscreen) {
+      WindowTheme.exitImmersive();
+    } else {
+      WindowTheme.light();
+    }
   }
 
   /** 进入视频页自动横屏（手机/平板）；智慧屏与 2in1 本身是宽屏，不做旋转 */
@@ -699,12 +717,20 @@ export struct VideoPlayerPage {
               .backgroundColor($r('app.color.player_scrim'))
               .borderRadius(16)
           }
-          // 快进/切轨时的等待反馈：不仅首帧加载，缓冲中也会显示
+          // 快进/切轨/拖动进度时的等待反馈：不仅首帧加载，缓冲与 seek 中也会显示
           if (this.videoState.loading || this.videoState.buffering) {
-            LoadingProgress()
-              .width(48)
-              .height(48)
-              .color(Color.White)
+            Column() {
+              LoadingProgress()
+                .width(44)
+                .height(44)
+                .color(Color.White)
+            }
+            .width(76)
+            .height(76)
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .backgroundColor($r('app.color.player_scrim'))
+            .borderRadius(38)
           }
           if (this.videoState.error !== null && !this.videoState.playing && this.videoState.positionMs === 0) {
             Column({ space: 12 }) {
@@ -893,9 +919,9 @@ export struct VideoPlayerPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
     }
-    .width('100%')
-    .padding(12)
-    .position({ x: 0, y: 0 })
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+      .position({ x: 0, y: 0 })
   }
 
   @Builder

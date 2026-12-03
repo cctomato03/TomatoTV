@@ -55,6 +55,9 @@ export class IjkVideoEngine {
   private speed: number = 1;
   private positionTimer: number = -1;
   private seekResumeTimer: number = -1;
+  /** 一次 seek 是否仍在等待画面就绪：用于在拖动/快进快退期间持续显示加载动画 */
+  private seekPending: boolean = false;
+  private seekStartAt: number = 0;
   private noticeTimer: number = -1;
   private wantPlaying: boolean = true;
   private lastProgressMs: number = 0;
@@ -167,7 +170,11 @@ export class IjkVideoEngine {
       };
       const completionListener: OnCompletionListener = {
         onCompletion: () => {
+          // 播完不是卡死：结束续播意图，否则 10/20 秒无进度兜底会误判为静默卡死并重开播放器
+          this.wantPlaying = false;
+          this.seekPending = false;
           this.state.playing = false;
+          this.state.buffering = false;
           this.state.positionMs = this.state.durationMs;
           this.emit();
         }
@@ -236,7 +243,10 @@ export class IjkVideoEngine {
       };
       const seekListener: OnSeekCompleteListener = {
         onSeekComplete: () => {
+          this.seekPending = false;
           this.state.buffering = false;
+          // 部分设备 seek 后会重置播放倍率，这里恢复一次，保证倍速在拖动后仍生效
+          this.applySpeed();
           if (this.wantPlaying && this.player !== null) {
             try {
               if (!this.player.isPlaying()) {
@@ -348,11 +358,7 @@ export class IjkVideoEngine {
     }
     // pf_playback_rate 在 stream_open 后可能被重置，prepare 完成后再下发一次
     if (this.speed !== 1) {
-      try {
-        player.setSpeed(`${this.speed}f`);
-      } catch (err) {
-        Logger.warn('IjkVideoEngine', '恢复倍速失败');
-      }
+      this.applySpeed();
     }
     this.startPositionTimer();
     this.emit();
@@ -398,6 +404,11 @@ export class IjkVideoEngine {
     }
     const now: number = Date.now();
     try {
+      // seek 兜底：个别流 onSeekComplete 迟迟不回，超时后撤掉加载态，避免转圈不停
+      if (this.seekPending && now - this.seekStartAt > 5000) {
+        this.seekPending = false;
+        this.state.buffering = false;
+      }
       const pos: number = player.getCurrentPosition();
       if (pos >= 0) {
         this.state.positionMs = pos;
@@ -492,12 +503,15 @@ export class IjkVideoEngine {
       target = this.state.durationMs;
     }
     this.state.positionMs = target;
+    this.seekPending = true;
+    this.seekStartAt = Date.now();
     this.state.buffering = true;
     this.emit();
     try {
       player.seekTo(`${Math.floor(target)}`);
       this.armSeekResume();
     } catch (err) {
+      this.seekPending = false;
       this.state.buffering = false;
       this.emit();
       Logger.warn('IjkVideoEngine', 'seek 失败');
@@ -512,7 +526,6 @@ export class IjkVideoEngine {
       if (player === null) {
         return;
       }
-      this.state.buffering = false;
       if (this.wantPlaying) {
         try {
           if (!player.isPlaying()) {
@@ -534,18 +547,22 @@ export class IjkVideoEngine {
     }
   }
 
+  private applySpeed(): void {
+    const player: IjkMediaPlayer | null = this.player;
+    if (player === null || !this.prepared) {
+      return;
+    }
+    try {
+      player.setSpeed(`${this.speed}f`);
+    } catch (err) {
+      Logger.warn('IjkVideoEngine', `设置倍速失败 speed=${this.speed}`);
+    }
+  }
+
   setSpeed(speed: number): void {
     this.speed = speed;
     this.state.speed = speed;
-    const player: IjkMediaPlayer | null = this.player;
-    // prepare 前也要记住选择并更新 UI，prepare 完成后再真正下发
-    if (player !== null && this.prepared) {
-      try {
-        player.setSpeed(`${speed}f`);
-      } catch (err) {
-        Logger.warn('IjkVideoEngine', '设置倍速失败');
-      }
-    }
+    this.applySpeed();
     this.emit();
   }
 

@@ -14,6 +14,7 @@ import { ImageViewerPage } from '../view/image/ImageViewerPage';
 import { VideoPlayerPage } from '../view/video/VideoPlayerPage';
 import { AudioPlayerPage } from '../view/audio/AudioPlayerPage';
 import { Logger } from '../utils/Logger';
+import { SafeArea } from '../utils/SafeArea';
 
 @Entry
 @Component
@@ -21,6 +22,9 @@ struct Index {
   private stack: NavPathStack = new NavPathStack();
   @State breakpoint: Breakpoint = Breakpoint.SM;
   @State forceTv: boolean = false;
+  /** 沉浸式全屏下，状态栏/导航条避让高度（px，来自 AppStorage；使用时转 vp） */
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_BOTTOM) safeBottomPx: number = 0;
   private onSettingsChanged: () => void = () => {
     this.applySettings();
   };
@@ -53,6 +57,10 @@ struct Index {
     .navBarWidth(this.breakpoint === Breakpoint.TV ? 320 : 300)
     .width('100%')
     .height('100%')
+    .padding({
+      top: this.getUIContext().px2vp(this.safeTopPx),
+      bottom: this.getUIContext().px2vp(this.safeBottomPx)
+    })
     .backgroundColor($r('app.color.surface'))
     .onAreaChange((oldValue: Area, newValue: Area) => {
       const width: number = Number(newValue.width);

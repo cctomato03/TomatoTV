@@ -52,7 +52,7 @@ export struct HomePage {
   }
 
   private addSource(): void {
-    const param: SourceEditParam = { sourceId: '', initialType: SourceType.LOCAL, isNew: true };
+    const param: SourceEditParam = { sourceId: '', initialType: SourceType.WEBDAV, isNew: true };
     this.stack.pushPathByName(Routes.SOURCE_EDIT, param);
   }
 
@@ -158,7 +158,7 @@ export struct HomePage {
         EmptyState({
           icon: Symbols.folder(),
           title: '还没有存储',
-          description: '添加本机目录或 WebDAV、SMB、FTP 网络存储后即可浏览文件',
+          description: '添加 WebDAV、SMB、FTP 网络存储后即可浏览文件',
           actionLabel: '添加存储',
           onAction: () => this.addSource()
         })

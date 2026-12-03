@@ -1,6 +1,4 @@
 import { promptAction } from '@kit.ArkUI';
-import { fileShare, picker as pickerView } from '@kit.CoreFileKit';
-import { common } from '@kit.AbilityKit';
 import { AppContainer } from '../../app/AppContainer';
 import { FileSource, SourceFactory, SourceType } from '../../model/FileSource';
 import { FsError, FsErrorKind, FsErrorText } from '../../data/fs/FileSystemClient';
@@ -26,7 +24,7 @@ export struct SourceEditPage {
   stack: NavPathStack = new NavPathStack();
   param: SourceEditParam = NavDefaults.sourceEdit();
 
-  @State type: SourceType = SourceType.LOCAL;
+  @State type: SourceType = SourceType.WEBDAV;
   @State name: string = '';
   @State url: string = '';
   @State host: string = '';
@@ -111,7 +109,7 @@ export struct SourceEditPage {
     if (upper === 'FTP') {
       return SourceType.FTP;
     }
-    return SourceType.LOCAL;
+    return SourceType.WEBDAV;
   }
 
   aboutToAppear(): void {
@@ -174,9 +172,6 @@ export struct SourceEditPage {
         errors.host = '请填写服务器地址';
       }
     }
-    if (this.type === SourceType.LOCAL && this.localUri.trim().length === 0) {
-      errors.local = '请选择目录';
-    }
     this.errors = errors;
     return errors.name.length === 0 && errors.address.length === 0 && errors.host.length === 0 &&
       errors.local.length === 0;
@@ -197,32 +192,6 @@ export struct SourceEditPage {
     source.localUri = this.localUri;
     source.secure = this.secure;
     return source;
-  }
-
-  private async chooseDirectory(): Promise<void> {
-    const context: common.UIAbilityContext = this.container.requireContext();
-    try {
-      const documentPicker: pickerView.DocumentViewPicker = new pickerView.DocumentViewPicker(context);
-      const options: pickerView.DocumentSelectOptions = new pickerView.DocumentSelectOptions();
-      options.maxSelectNumber = 1;
-      options.selectMode = pickerView.DocumentSelectMode.FOLDER;
-      const uris: string[] = await documentPicker.select(options);
-      if (uris.length === 0) {
-        return;
-      }
-      const uri: string = uris[0];
-      this.localUri = uri;
-      this.errors = { name: this.errors.name, address: this.errors.address, local: '', host: this.errors.host };
-      const policy: fileShare.PolicyInfo = { uri: uri, operationMode: fileShare.OperationMode.READ_MODE };
-      try {
-        await fileShare.persistPermission([policy]);
-      } catch (err) {
-        Logger.warn('SourceEditPage', '持久化目录授权失败，重启后可能需要重新选择');
-      }
-    } catch (err) {
-      Logger.error('SourceEditPage', '选择目录失败', err as Error);
-      promptAction.showToast({ message: '没有选择目录' });
-    }
   }
 
   private async testConnection(): Promise<void> {
@@ -392,38 +361,6 @@ export struct SourceEditPage {
             .width('100%')
           }
 
-          if (this.type === SourceType.LOCAL) {
-            Column({ space: 8 }) {
-              Button('选择目录')
-                .type(ButtonType.Capsule)
-                .height(44)
-                .width('100%')
-                .backgroundColor($r('app.color.brand_soft'))
-                .fontColor($r('app.color.brand'))
-                .focusable(true)
-                .onClick(() => {
-                  this.chooseDirectory();
-                })
-              Text(this.localUri.length > 0 ? SourceFactory.displayAddress(this.buildSource()) : '尚未选择目录')
-                .fontSize(12)
-                .fontColor($r('app.color.text_secondary'))
-                .maxLines(2)
-                .width('100%')
-              Text('HarmonyOS NEXT 不提供"读取全部存储"的权限，本应用通过系统"选择目录"获取授权，' +
-                '并持久化保存；若授权失效请重新选择。')
-                .fontSize(11)
-                .fontColor($r('app.color.text_tertiary'))
-                .width('100%')
-              if (this.errors.local.length > 0) {
-                Text(this.errors.local)
-                  .fontSize(12)
-                  .fontColor($r('app.color.brand'))
-                  .width('100%')
-              }
-            }
-            .width('100%')
-          }
-
           if (this.type !== SourceType.LOCAL) {
             this.field('用户名', '可留空', this.username, (value: string) => {
               this.username = value;
@@ -565,7 +502,7 @@ export struct SourceEditPage {
   }
 
   private static allTypes(): SourceType[] {
-    return [SourceType.LOCAL, SourceType.WEBDAV, SourceType.SMB, SourceType.FTP];
+    return [SourceType.WEBDAV, SourceType.SMB, SourceType.FTP];
   }
 
   @Builder
