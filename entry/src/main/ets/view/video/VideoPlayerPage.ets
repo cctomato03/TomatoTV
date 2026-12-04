@@ -483,7 +483,9 @@ export struct VideoPlayerPage {
       // 文本字幕要读取/解析，内嵌文本与内嵌 PGS 还要整文件扫描，先给"准备中"反馈
       this.subtitlePreparing = true;
     }
-    this.subtitleManager.activate(id).then((result: string) => {
+    // 内嵌字幕从当前播放位置附近开始扫描（seek），避免大文件从头整片扫描导致字幕迟迟不出现
+    const startMs: number = id === SubtitleIds.OFF ? 0 : this.videoState.positionMs;
+    this.subtitleManager.activate(id, startMs).then((result: string) => {
       if (this.disposed) {
         return;
       }
@@ -644,6 +646,11 @@ export struct VideoPlayerPage {
 
   private controllerSeekTo(positionMs: number): void {
     this.ijkEngine.seekTo(positionMs);
+    // seek 后内嵌字幕要按新位置重新做窗口提取，否则拖到未扫描区域会一直无字幕
+    const active: number = this.subtitleManager.active();
+    if (active !== SubtitleIds.OFF && !SubtitleIds.isExternal(active)) {
+      this.handleSubtitleSelect(active);
+    }
   }
 
   private controllerSetSpeed(speed: number): void {
@@ -762,8 +769,8 @@ export struct VideoPlayerPage {
               .textOverflow({ overflow: TextOverflow.Ellipsis })
               .lineHeight(26)
               .padding({ left: 12, right: 12, top: 4, bottom: 4 })
-              .backgroundColor($r('app.color.player_scrim'))
-              .borderRadius(6)
+              // 不铺背景条：普通字幕直接叠在画面上，用轻微描边投影保证亮场景可读
+              .textShadow({ radius: 4, color: '#CC000000', offsetX: 0, offsetY: 1 })
               .width('88%')
           }
           .width('100%')
@@ -793,33 +800,16 @@ export struct VideoPlayerPage {
           .hitTestBehavior(HitTestMode.None)
         }
 
-        // 字幕专属提示：PGS 提取解析中 / 不支持 / 加载失败
-        if (this.subtitlePreparing || this.subtitleNotice.length > 0) {
+        // 字幕提示：仅在不支持 / 加载失败时短暂显示；不再显示"字幕准备中"，避免遮挡画面
+        if (this.subtitleNotice.length > 0) {
           Column() {
-            if (this.subtitlePreparing) {
-              Row({ space: 8 }) {
-                LoadingProgress()
-                  .width(16)
-                  .height(16)
-                  .color(Color.White)
-                Text('字幕准备中…')
-                  .fontSize(13)
-                  .fontColor(Color.White)
-              }
+            Text(this.subtitleNotice)
+              .fontSize(13)
+              .fontColor(Color.White)
+              .textAlign(TextAlign.Center)
               .padding({ left: 14, right: 14, top: 8, bottom: 8 })
               .backgroundColor($r('app.color.player_scrim'))
               .borderRadius(10)
-            }
-            if (this.subtitleNotice.length > 0) {
-              Text(this.subtitleNotice)
-                .fontSize(13)
-                .fontColor(Color.White)
-                .textAlign(TextAlign.Center)
-                .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-                .backgroundColor($r('app.color.player_scrim'))
-                .borderRadius(10)
-                .margin({ top: this.subtitlePreparing ? 8 : 0 })
-            }
           }
           .width('100%')
           .height('100%')

@@ -59,6 +59,8 @@ class SubtitleLoadJob {
   done: boolean = false;
   /** 已向 activate 的等待者兑现结果 */
   settled: boolean = false;
+  /** >0 表示从该毫秒位置附近 seek 后开始扫描（窗口提取，产出不落最终缓存） */
+  startMs: number = 0;
   /** native 返回值：完整 SRT 文本或 .sup 路径，失败为空串 */
   extractResult: string = '';
   /** 增量文件已读到的偏移 */
@@ -257,8 +259,12 @@ export class SubtitleManager {
     }
   }
 
-  /** 选中某条字幕并准备渲染资源；返回 SubtitleLoadResult */
-  async activate(id: number): Promise<string> {
+  /**
+   * 选中某条字幕并准备渲染资源；返回 SubtitleLoadResult。
+   * startMs > 0 时内嵌字幕从该播放位置附近开始扫描（seek），
+   * 避免大文件每次都从头整文件扫描导致字幕迟迟不出现、并抢占播放带宽。
+   */
+  async activate(id: number, startMs: number = 0): Promise<string> {
     this.loadToken++;
     const token: number = this.loadToken;
     // 先取消旧任务再启动新任务：native 线程池只有 4 个 worker，
@@ -275,13 +281,14 @@ export class SubtitleManager {
     if (track === null) {
       return SubtitleLoadResult.FAILED;
     }
+    const fromMs: number = startMs > 0 ? Math.max(0, startMs - 5000) : 0;
     if (track.kind === SubtitleKind.TEXT) {
-      return await this.loadEmbeddedText(id, token);
+      return await this.loadEmbeddedText(id, token, fromMs);
     }
     if (!track.supported) {
       return SubtitleLoadResult.UNSUPPORTED;
     }
-    return await this.loadEmbeddedPgs(id, token);
+    return await this.loadEmbeddedPgs(id, token, fromMs);
   }
 
   private findEmbedded(id: number): SubtitleTrackInfo | null {
@@ -354,12 +361,16 @@ export class SubtitleManager {
   // 内嵌文本：native 只做 demux（不调用解码器），边扫描边写增量 SRT
   // ------------------------------------------------------------------
 
-  private async loadEmbeddedText(streamIndex: number, token: number): Promise<string> {
-    const cached: SubtitleCue[] | undefined = this.embeddedText.get(streamIndex);
-    if (cached !== undefined && cached.length > 0) {
-      this.cues = cached;
-      Logger.info('SubtitleManager', `复用内嵌文本字幕缓存 stream=${streamIndex} ${cached.length} 条`);
-      return SubtitleLoadResult.OK;
+  private async loadEmbeddedText(streamIndex: number, token: number,
+    startMs: number = 0): Promise<string> {
+    // startMs>0 是"从当前播放位置开始的窗口提取"，只产出局部 cues，不能复用/写入整片缓存
+    if (startMs <= 0) {
+      const cached: SubtitleCue[] | undefined = this.embeddedText.get(streamIndex);
+      if (cached !== undefined && cached.length > 0) {
+        this.cues = cached;
+        Logger.info('SubtitleManager', `复用内嵌文本字幕缓存 stream=${streamIndex} ${cached.length} 条`);
+        return SubtitleLoadResult.OK;
+      }
     }
     const playable: PlayableMedia | null = this.playable;
     if (playable === null) {
@@ -372,30 +383,33 @@ export class SubtitleManager {
     const dir: string = this.ensureSubtitleDir();
     if (dir.length === 0) {
       // 没有缓存目录就无法边扫描边读，退回整文件扫描（旧行为）
-      return await this.loadEmbeddedTextDirect(url, streamIndex, token);
+      return await this.loadEmbeddedTextDirect(url, streamIndex, token, startMs);
     }
     const key: string = await SubtitleManager.cacheKey(url);
     if (token !== this.loadToken || this.disposed) {
       return SubtitleLoadResult.FAILED;
     }
     const finalPath: string = `${dir}/text-${key}-${streamIndex}.srt`;
-    // 只有整片扫描成功才会改名到 finalPath，所以文件存在即代表完整
-    const reused: SubtitleCue[] | null = this.readCachedText(finalPath);
-    if (reused !== null) {
-      this.cues = reused;
-      this.embeddedText.set(streamIndex, reused);
-      Logger.info('SubtitleManager', `复用内嵌文本字幕缓存 stream=${streamIndex} ${reused.length} 条`);
-      return SubtitleLoadResult.OK;
+    if (startMs <= 0) {
+      // 只有整片扫描成功才会改名到 finalPath，所以文件存在即代表完整
+      const reused: SubtitleCue[] | null = this.readCachedText(finalPath);
+      if (reused !== null) {
+        this.cues = reused;
+        this.embeddedText.set(streamIndex, reused);
+        Logger.info('SubtitleManager', `复用内嵌文本字幕缓存 stream=${streamIndex} ${reused.length} 条`);
+        return SubtitleLoadResult.OK;
+      }
     }
-    const job: SubtitleLoadJob = this.createJob(token, streamIndex, false, url, finalPath);
+    const job: SubtitleLoadJob = this.createJob(token, streamIndex, false, url, finalPath, startMs);
     return await this.startJob(job);
   }
 
   /** 无缓存目录时的兜底：整文件扫描后一次性解析 */
-  private async loadEmbeddedTextDirect(url: string, streamIndex: number, token: number): Promise<string> {
+  private async loadEmbeddedTextDirect(url: string, streamIndex: number, token: number,
+    startMs: number = 0): Promise<string> {
     let srt: string = '';
     try {
-      srt = await extractTextAsync(url, streamIndex);
+      srt = await extractTextAsync(url, streamIndex, '', startMs > 0 ? startMs : 0);
     } catch (err) {
       Logger.error('SubtitleManager', '内嵌文本字幕提取失败', err as Error);
       return SubtitleLoadResult.FAILED;
@@ -456,7 +470,7 @@ export class SubtitleManager {
 
   private async runTextJob(job: SubtitleLoadJob): Promise<void> {
     try {
-      extractTextAsync(job.url, job.streamIndex, job.partPath)
+      extractTextAsync(job.url, job.streamIndex, job.partPath, job.startMs)
         .then((value: string) => {
           job.extractResult = value;
           job.done = true;
@@ -504,13 +518,21 @@ export class SubtitleManager {
       return;
     }
     this.cues = cues;
-    this.embeddedText.set(job.streamIndex, cues);
+    if (job.startMs <= 0) {
+      // 只有从头开始的整片扫描结果才可作为整片缓存复用
+      this.embeddedText.set(job.streamIndex, cues);
+    }
     if (!job.settled) {
       this.settleJob(job, SubtitleLoadResult.OK);
     }
-    // 整片扫描完成才落成最终缓存；半成品绝不改名
-    this.renameFile(job.partPath, job.finalPath);
-    Logger.info('SubtitleManager', `内嵌文本字幕就绪 stream=${job.streamIndex} ${cues.length} 条`);
+    // 整片扫描完成才落成最终缓存；窗口提取/半成品绝不改名
+    if (job.startMs <= 0) {
+      this.renameFile(job.partPath, job.finalPath);
+    } else {
+      this.removeFile(job.partPath);
+    }
+    Logger.info('SubtitleManager',
+      `内嵌文本字幕就绪 stream=${job.streamIndex} ${cues.length} 条${job.startMs > 0 ? ` @${job.startMs}ms` : ''}`);
   }
 
   /** 同步读取增量 SRT 中已经完整写出的块，解析后立即替换当前 cues */
@@ -597,7 +619,8 @@ export class SubtitleManager {
   // 内嵌 PGS：native 只做 demux，把字幕包重排成 .sup 记录流，渐进解析
   // ------------------------------------------------------------------
 
-  private async loadEmbeddedPgs(streamIndex: number, token: number): Promise<string> {
+  private async loadEmbeddedPgs(streamIndex: number, token: number,
+    startMs: number = 0): Promise<string> {
     const playable: PlayableMedia | null = this.playable;
     if (playable === null) {
       return SubtitleLoadResult.FAILED;
@@ -619,33 +642,35 @@ export class SubtitleManager {
       return SubtitleLoadResult.FAILED;
     }
     const finalPath: string = `${dir}/pgs-v2-${key}-${streamIndex}.sup`;
-    let cached: number = 0;
-    try {
-      cached = fs.statSync(finalPath).size;
-    } catch (err) {
-      cached = 0;
-    }
-    if (cached > 0 && cached <= EMBEDDED_PGS_MAX_BYTES) {
-      Logger.info('SubtitleManager', `复用内嵌 PGS 缓存 ${finalPath}`);
-      const reused: string = await this.openSupFile(async (): Promise<string> => finalPath, token);
-      if (reused === SubtitleLoadResult.OK) {
-        return reused;
+    if (startMs <= 0) {
+      let cached: number = 0;
+      try {
+        cached = fs.statSync(finalPath).size;
+      } catch (err) {
+        cached = 0;
       }
-      if (token !== this.loadToken || this.disposed) {
-        return SubtitleLoadResult.FAILED;
+      if (cached > 0 && cached <= EMBEDDED_PGS_MAX_BYTES) {
+        Logger.info('SubtitleManager', `复用内嵌 PGS 缓存 ${finalPath}`);
+        const reused: string = await this.openSupFile(async (): Promise<string> => finalPath, token);
+        if (reused === SubtitleLoadResult.OK) {
+          return reused;
+        }
+        if (token !== this.loadToken || this.disposed) {
+          return SubtitleLoadResult.FAILED;
+        }
+        Logger.warn('SubtitleManager', '内嵌 PGS 缓存不可用，重新提取');
+        this.removeFile(finalPath);
+      } else if (cached > EMBEDDED_PGS_MAX_BYTES) {
+        this.removeFile(finalPath);
       }
-      Logger.warn('SubtitleManager', '内嵌 PGS 缓存不可用，重新提取');
-      this.removeFile(finalPath);
-    } else if (cached > EMBEDDED_PGS_MAX_BYTES) {
-      this.removeFile(finalPath);
     }
-    const job: SubtitleLoadJob = this.createJob(token, streamIndex, true, url, finalPath);
+    const job: SubtitleLoadJob = this.createJob(token, streamIndex, true, url, finalPath, startMs);
     return await this.startJob(job);
   }
 
   private async runPgsJob(job: SubtitleLoadJob): Promise<void> {
     try {
-      extractPgsAsync(job.url, job.partPath, job.streamIndex)
+      extractPgsAsync(job.url, job.partPath, job.streamIndex, job.startMs)
         .then((value: string) => {
           job.extractResult = value;
           job.done = true;
@@ -717,9 +742,14 @@ export class SubtitleManager {
       this.sup = sup;
       this.settleJob(job, SubtitleLoadResult.OK);
     }
-    // 整片扫描完成才落成最终缓存；半成品绝不改名，避免下次误当完整缓存复用
-    this.renameFile(job.partPath, job.finalPath);
-    Logger.info('SubtitleManager', `内嵌 PGS 字幕就绪 stream=${job.streamIndex}`);
+    // 整片扫描完成才落成最终缓存；窗口提取/半成品绝不改名，避免下次误当完整缓存复用
+    if (job.startMs <= 0) {
+      this.renameFile(job.partPath, job.finalPath);
+    } else {
+      this.removeFile(job.partPath);
+    }
+    Logger.info('SubtitleManager',
+      `内嵌 PGS 字幕就绪 stream=${job.streamIndex}${job.startMs > 0 ? ` @${job.startMs}ms` : ''}`);
   }
 
   /** 增量解析 .part 里的 PGS 记录；解析出第一帧可显示画面后立即兑现 activate */
@@ -822,13 +852,14 @@ export class SubtitleManager {
   // ------------------------------------------------------------------
 
   private createJob(token: number, streamIndex: number, bitmap: boolean, url: string,
-    finalPath: string): SubtitleLoadJob {
+    finalPath: string, startMs: number = 0): SubtitleLoadJob {
     const job: SubtitleLoadJob = new SubtitleLoadJob();
     job.token = token;
     job.streamIndex = streamIndex;
     job.bitmap = bitmap;
     job.url = url;
     job.finalPath = finalPath;
+    job.startMs = startMs > 0 ? startMs : 0;
     // 每次任务独立文件名：旧任务被取消时 native 会删除自己的输出，
     // 若复用同一个路径就会误删新任务刚写的数据
     job.partPath = `${finalPath}.${token}-${Date.now()}.part`;

@@ -242,6 +242,8 @@ struct ExtractContext {
     int streamIndex = -1;
     /** 任务创建时捕获的提取代；JS 侧取消后与全局代不一致即中止 */
     uint32_t generation = 0;
+    /** >0 时从该毫秒位置附近开始扫描（seek），0 表示从头扫描 */
+    int64_t startMs = 0;
     std::string result;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -306,7 +308,7 @@ napi_value ProbeTracksAsync(napi_env env, napi_callback_info info) {
  * 成功 resolve outputPath，失败 resolve 空串。
  */
 std::string DoExtractPgs(const std::string &url, const std::string &outputPath, int streamIndex,
-    uint32_t generation) {
+    uint32_t generation, int64_t startMs) {
     if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
         return std::string();
     }
@@ -369,6 +371,22 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
     }
     DiscardOtherStreams(fmt, target);
 
+    // 从当前播放位置附近开始扫描，而不是每次都从头整文件扫描：
+    // 大文件（4K REMUX/REMUX 蓝光）从头扫到观看位置可能要好几分钟，
+    // 用户看不到字幕、还会长期占用带宽拖慢播放。
+    const AVRational msTimeBase = {1, 1000};
+    int64_t skipBeforeMs = 0;
+    if (startMs > 0) {
+        int64_t seekTs = av_rescale_q(startMs, msTimeBase, target->time_base);
+        int seekRet = av_seek_frame(fmt, target->index, seekTs, AVSEEK_FLAG_BACKWARD);
+        if (seekRet < 0) {
+            LogPrint("PGS 定位失败 ret=%d startMs=%lld", seekRet, static_cast<long long>(startMs));
+        } else {
+            skipBeforeMs = startMs > 5000 ? startMs - 5000 : 0;
+            LogPrint("PGS 已定位 startMs=%lld", static_cast<long long>(startMs));
+        }
+    }
+
     FILE *out = fopen(outputPath.c_str(), "wb");
     if (out == nullptr) {
         avformat_close_input(&fmt);
@@ -390,6 +408,13 @@ std::string DoExtractPgs(const std::string &url, const std::string &outputPath, 
         }
         bool wroteSegment = false;
         if (pkt->stream_index == target->index && pkt->size >= 3 && pkt->data != nullptr) {
+            int64_t pktMs = pkt->pts != AV_NOPTS_VALUE
+                ? av_rescale_q(pkt->pts, target->time_base, msTimeBase) : 0;
+            if (pktMs < skipBeforeMs) {
+                // 定位前的内容不重复写出（seek 会落在关键帧前）
+                av_packet_unref(pkt);
+                continue;
+            }
             int64_t pts = pkt->pts != AV_NOPTS_VALUE
                 ? av_rescale_q(pkt->pts, target->time_base, supTimeBase) : 0;
             if (pts < 0) {
@@ -681,7 +706,7 @@ std::string BuildSrt(std::vector<TextCueItem> &items) {
  * 扫描结束后仍以返回值（完整 SRT）为准。
  */
 std::string DoExtractText(const std::string &url, int streamIndex, const std::string &outputPath,
-    uint32_t generation) {
+    uint32_t generation, int64_t startMs) {
     if (generation != g_extractGeneration.load(std::memory_order_relaxed)) {
         return std::string();
     }
@@ -745,6 +770,20 @@ std::string DoExtractText(const std::string &url, int streamIndex, const std::st
         return std::string();
     }
     DiscardOtherStreams(fmt, target);
+
+    // 从当前播放位置附近开始扫描（seek），避免每次从头整文件扫描拖慢播放、延迟字幕
+    const AVRational seekMsTb = {1, 1000};
+    int64_t skipBeforeMs = 0;
+    if (startMs > 0) {
+        int64_t seekTs = av_rescale_q(startMs, seekMsTb, target->time_base);
+        int seekRet = av_seek_frame(fmt, target->index, seekTs, AVSEEK_FLAG_BACKWARD);
+        if (seekRet < 0) {
+            LogPrint("文本字幕定位失败 ret=%d startMs=%lld", seekRet, static_cast<long long>(startMs));
+        } else {
+            skipBeforeMs = startMs > 5000 ? startMs - 5000 : 0;
+            LogPrint("文本字幕已定位 startMs=%lld", static_cast<long long>(startMs));
+        }
+    }
 
     std::vector<TextCueItem> items;
     items.reserve(1024);
@@ -836,10 +875,12 @@ std::string DoExtractText(const std::string &url, int streamIndex, const std::st
                     // 个别容器不给 pts：沿用上一句时间，避免整轨被丢弃
                     startMs = lastPtsMs;
                 }
-                int64_t durationMs = pkt->duration > 0
-                    ? av_rescale_q(pkt->duration, target->time_base, msTimeBase) : 0;
-                acceptCue({startMs, durationMs, text});
-                lastPtsMs = startMs;
+                if (startMs >= skipBeforeMs) {
+                    int64_t durationMs = pkt->duration > 0
+                        ? av_rescale_q(pkt->duration, target->time_base, msTimeBase) : 0;
+                    acceptCue({startMs, durationMs, text});
+                    lastPtsMs = startMs;
+                }
             }
         }
         av_packet_unref(pkt);
@@ -888,6 +929,8 @@ struct ExtractTextContext {
     std::string outputPath;
     int streamIndex = -1;
     uint32_t generation = 0;
+    /** >0 时从该毫秒位置附近开始扫描（seek），0 表示从头扫描 */
+    int64_t startMs = 0;
     std::string result;
     napi_async_work work = nullptr;
     napi_deferred deferred = nullptr;
@@ -896,7 +939,8 @@ struct ExtractTextContext {
 void ExecuteExtractText(napi_env env, void *data) {
     auto *ctx = static_cast<ExtractTextContext *>(data);
     if (ctx != nullptr) {
-        ctx->result = DoExtractText(ctx->url, ctx->streamIndex, ctx->outputPath, ctx->generation);
+        ctx->result = DoExtractText(ctx->url, ctx->streamIndex, ctx->outputPath, ctx->generation,
+            ctx->startMs);
     }
 }
 
@@ -917,8 +961,8 @@ void CompleteExtractText(napi_env env, napi_status status, void *data) {
 }
 
 napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value argv[3] = {nullptr, nullptr, nullptr};
+    size_t argc = 4;
+    napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
 
     napi_value promise = nullptr;
@@ -929,6 +973,7 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
     size_t urlLen = 0;
     size_t pathLen = 0;
     int32_t streamIndex = -1;
+    int64_t startMs = 0;
     if (argc >= 2) {
         napi_get_value_int32(env, argv[1], &streamIndex);
     }
@@ -937,6 +982,13 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
         size_t parsedLen = 0;
         if (napi_get_value_string_utf8(env, argv[2], path, sizeof(path) - 1, &parsedLen) == napi_ok) {
             pathLen = parsedLen;
+        }
+    }
+    if (argc >= 4) {
+        // 起扫位置（毫秒）：>0 时原生先 seek 到该位置附近再扫，避免整文件从头扫描
+        napi_get_value_int64(env, argv[3], &startMs);
+        if (startMs < 0) {
+            startMs = 0;
         }
     }
     if (argc < 2 ||
@@ -952,6 +1004,7 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
     ctx->url = std::string(url, urlLen);
     ctx->outputPath = std::string(path, pathLen);
     ctx->streamIndex = streamIndex;
+    ctx->startMs = startMs;
     ctx->generation = g_extractGeneration.load(std::memory_order_relaxed);
     ctx->deferred = deferred;
     napi_value resourceName = nullptr;
@@ -964,7 +1017,8 @@ napi_value ExtractTextAsync(napi_env env, napi_callback_info info) {
 void ExecuteExtractPgs(napi_env env, void *data) {
     auto *ctx = static_cast<ExtractContext *>(data);
     if (ctx != nullptr) {
-        ctx->result = DoExtractPgs(ctx->url, ctx->outputPath, ctx->streamIndex, ctx->generation);
+        ctx->result = DoExtractPgs(ctx->url, ctx->outputPath, ctx->streamIndex, ctx->generation,
+            ctx->startMs);
     }
 }
 
@@ -985,8 +1039,8 @@ void CompleteExtractPgs(napi_env env, napi_status status, void *data) {
 }
 
 napi_value ExtractPgsAsync(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value argv[3] = {nullptr, nullptr, nullptr};
+    size_t argc = 4;
+    napi_value argv[4] = {nullptr, nullptr, nullptr, nullptr};
     napi_get_cb_info(env, info, &argc, argv, nullptr, nullptr);
 
     napi_value promise = nullptr;
@@ -997,8 +1051,16 @@ napi_value ExtractPgsAsync(napi_env env, napi_callback_info info) {
     size_t urlLen = 0;
     size_t pathLen = 0;
     int32_t streamIndex = -1;
+    int64_t startMs = 0;
     if (argc >= 3) {
         napi_get_value_int32(env, argv[2], &streamIndex);
+    }
+    if (argc >= 4) {
+        // 起扫位置（毫秒）：>0 时原生先 seek 到该位置附近再扫
+        napi_get_value_int64(env, argv[3], &startMs);
+        if (startMs < 0) {
+            startMs = 0;
+        }
     }
     if (argc < 3 ||
         napi_get_value_string_utf8(env, argv[0], url, sizeof(url) - 1, &urlLen) != napi_ok ||
@@ -1015,6 +1077,7 @@ napi_value ExtractPgsAsync(napi_env env, napi_callback_info info) {
     ctx->url = std::string(url, urlLen);
     ctx->outputPath = std::string(path, pathLen);
     ctx->streamIndex = streamIndex;
+    ctx->startMs = startMs;
     ctx->generation = g_extractGeneration.load(std::memory_order_relaxed);
     ctx->deferred = deferred;
     napi_value resourceName = nullptr;

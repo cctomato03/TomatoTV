@@ -246,6 +246,8 @@ export class MediaStreamServer {
       'Accept-Ranges: bytes\r\n' +
       (isPartial ? `Content-Range: bytes ${range.start}-${end}/${entry.size}\r\n` : '') +
       'Cache-Control: no-store\r\nConnection: close\r\n\r\n';
+    let lastReadOffset: number = -1;
+    let lastReadWant: number = -1;
     try {
       await conn.send({ data: header });
       if (headOnly) {
@@ -258,8 +260,12 @@ export class MediaStreamServer {
       const SEND_SLICE: number = 512 * 1024;
       let offset: number = range.start;
       let sentBytes: number = 0;
+      lastReadOffset = offset;
+      lastReadWant = 0;
       while (offset <= end) {
         const want: number = Math.min(chunkSize, end - offset + 1);
+        lastReadOffset = offset;
+        lastReadWant = want;
         const buffer: ArrayBuffer = await client.readRange(entry.path, offset, want);
         if (buffer.byteLength === 0) {
           break;
@@ -278,7 +284,9 @@ export class MediaStreamServer {
           `流式响应提前结束 sent=${sentBytes}/${expected} offset=${offset} size=${entry.size}`);
       }
     } catch (err) {
-      Logger.warn('MediaStreamServer', `读取/发送媒体数据失败: ${entry.mimeType}`);
+      const be: BusinessError = err as BusinessError;
+      Logger.warn('MediaStreamServer',
+        `读取/发送媒体数据失败 mime=${entry.mimeType} offset=${lastReadOffset} want=${lastReadWant} code=${be.code} msg=${be.message}`);
     } finally {
       try {
         await conn.close();

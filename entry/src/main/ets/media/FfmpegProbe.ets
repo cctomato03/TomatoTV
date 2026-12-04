@@ -164,6 +164,10 @@ export class FfmpegProbe {
     }
     Logger.info('FfmpegProbe',
       `探测完成 音轨=${audio.length} 字幕=${subtitle.length} 时长=${result.durationMs} 尺寸=${result.videoWidth}x${result.videoHeight} 编码=${result.videoCodec} HDR=${result.hdr} hdrType=${result.hdrType}`);
+    for (const track of subtitle) {
+      Logger.info('FfmpegProbe',
+        `字幕轨 id=${track.id} kind=${track.kind} supported=${track.supported} codec=${track.codec} label=${track.label}`);
+    }
     return result;
   }
 }
