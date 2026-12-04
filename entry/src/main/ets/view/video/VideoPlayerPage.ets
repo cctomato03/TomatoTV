@@ -39,6 +39,9 @@ export struct VideoPlayerPage {
   @State seekHint: string = '';
   @State speedLabel: string = '1x';
   @State pcrDurationMs: number = 0;
+  /** 播放区域可用宽高（vp），由 onAreaChange 得到；用于按"完整显示"计算画面尺寸 */
+  @State areaWidth: number = 0;
+  @State areaHeight: number = 0;
 
   /** ijk 引擎 id 必须与 XComponent id 一致 */
   private ijkEngine: IjkVideoEngine = new IjkVideoEngine('tomato_video_ijk');
@@ -578,6 +581,41 @@ export struct VideoPlayerPage {
     return 16 / 9;
   }
 
+  /** 把 ArkUI 的 Length 安全换算成 vp 数值（避免使用 as 断言） */
+  private lengthToNumber(value: number | string | Resource): number {
+    if (typeof value === 'number') {
+      return value;
+    }
+    if (typeof value === 'string') {
+      const parsed: number = Number(value);
+      return Number.isFinite(parsed) ? parsed : 0;
+    }
+    return 0;
+  }
+
+  /**
+   * 画面宽度：按"完整显示（contain）"计算。
+   * 视频比屏幕更宽（如 3840x1496）时按宽度铺满、上下留黑边；
+   * 视频比屏幕更窄（如 4:3）时按高度铺满、左右留黑边，绝不裁切或拉伸。
+   */
+  private videoBoxWidth(): Length {
+    const ratio: number = this.ijkAspectRatio();
+    if (this.areaWidth <= 0 || this.areaHeight <= 0) {
+      return '100%';
+    }
+    const screenRatio: number = this.areaWidth / this.areaHeight;
+    return ratio >= screenRatio ? this.areaWidth : this.areaHeight * ratio;
+  }
+
+  private videoBoxHeight(): Length {
+    const ratio: number = this.ijkAspectRatio();
+    if (this.areaWidth <= 0 || this.areaHeight <= 0) {
+      return '100%';
+    }
+    const screenRatio: number = this.areaWidth / this.areaHeight;
+    return ratio >= screenRatio ? this.areaWidth / ratio : this.areaHeight;
+  }
+
   /**
    * 根据播放进度切换 PGS 叠加层。
    * 只有 SubtitleManager 当前激活的是图形字幕（bitmap() 非空）才叠加；
@@ -699,13 +737,14 @@ export struct VideoPlayerPage {
                 .hitTestBehavior(HitTestMode.None)
             }, (layer: PgsOverlayLayer) => layer.layerKey)
           }
-          .height('100%')
-          .aspectRatio(this.ijkAspectRatio())
+          .width(this.videoBoxWidth())
+          .height(this.videoBoxHeight())
           .clip(true)
         }
         .width('100%')
         .height('100%')
         .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
         .clip(true)
 
         // 原生 surface 可能吞掉点击：加一层透明捕获层，保证点击能唤出/隐藏工具栏
@@ -828,6 +867,11 @@ export struct VideoPlayerPage {
       .height('100%')
       .backgroundColor(Color.Black)
       .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
+      .onAreaChange((_oldArea: Area, newArea: Area) => {
+        // 旋转/窗口尺寸变化时重新计算画面显示区域（横竖屏都会触发）
+        this.areaWidth = this.lengthToNumber(newArea.width);
+        this.areaHeight = this.lengthToNumber(newArea.height);
+      })
       .onKeyEvent((event: KeyEvent) => {
         if (event.type !== KeyType.Down) {
           return;

@@ -4,7 +4,6 @@ import { FileSource, SourceType } from '../../model/FileSource';
 import { Breakpoint, Layout } from '../../utils/Breakpoint';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { BrowseParam, Routes, SourceEditParam } from '../../navigation/AppNav';
-import { EmptyState } from '../../components/EmptyState';
 import { SourceCard } from '../../components/SourceCard';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
@@ -155,13 +154,9 @@ export struct HomePage {
       .padding({ left: 16, right: 16, top: 12, bottom: 12 })
 
       if (this.sources.length === 0) {
-        EmptyState({
-          icon: Symbols.folder(),
-          title: '还没有存储',
-          description: '添加 WebDAV、SMB、FTP 网络存储后即可浏览文件',
-          actionLabel: '添加存储',
-          onAction: () => this.addSource()
-        })
+        // 无存储时不显示空状态提示与内嵌按钮，只保留底部大的“添加存储”按钮；
+        // 用 Blank 撑开剩余空间，使底部按钮仍贴在页面底部
+        Blank()
       } else {
         List({ space: 12 }) {
           ForEach(this.sources, (item: FileSource) => {
