@@ -1,13 +1,12 @@
 import { MediaParam, NavDefaults } from '../../navigation/AppNav';
 import { AppContainer } from '../../app/AppContainer';
-import { FileSource } from '../../model/FileSource';
+import { FileSource, SourceType, SourceUrl } from '../../model/FileSource';
 import { FileEntry } from '../../model/FileEntry';
 import { FileKinds } from '../../model/FileKinds';
 import { PlayableMedia } from '../../data/fs/FileSystemClient';
 import { MediaDefaults, PlaybackSpeeds, TrackOption, VideoState,
   SubtitleIds, SubtitleKind, SubtitleOrigin, SubtitleTrackInfo } from '../../media/MediaTypes';
-import { IjkVideoEngine } from '../../media/IjkVideoEngine';
-import { FfmpegProbe, FfmpegProbeResult } from '../../media/FfmpegProbe';
+import { MpvVideoEngine } from '../../media/MpvVideoEngine';
 import { SubtitleLoadResult, SubtitleManager } from '../../media/SubtitleManager';
 import { PgsOverlayFrame, PgsOverlayLayer, SupSubtitle } from '../../media/SupSubtitle';
 import { MpegTsDuration } from '../../media/MpegTsDuration';
@@ -43,18 +42,12 @@ export struct VideoPlayerPage {
   @State areaWidth: number = 0;
   @State areaHeight: number = 0;
 
-  /** ijk 引擎 id 必须与 XComponent id 一致 */
-  private ijkEngine: IjkVideoEngine = new IjkVideoEngine('tomato_video_ijk');
-  private ijkContext: object | undefined = undefined;
+  private mpvEngine: MpvVideoEngine = new MpvVideoEngine();
   private playable: PlayableMedia | null = null;
-  private ijkStarted: boolean = false;
-  private probeAudioTracks: TrackOption[] = [];
-  private probeSelectedAudioId: number = -1;
-  private probeHdrType: number = 0;
-  private probeVideoWidth: number = 0;
-  private probeVideoHeight: number = 0;
-  private probeVideoCodec: string = '';
-  private controller: XComponentController = new XComponentController();
+  private mpvStarted: boolean = false;
+  private surfaceReady: boolean = false;
+  private mpvDirectUrl: string = '';
+  private mpvHeaders: Map<string, string> | null = null;
   /** 统一字幕管理器：内嵌文本/内嵌 PGS/外挂文本/外挂 SUP 一套轨表与激活逻辑 */
   private subtitleManager: SubtitleManager = new SubtitleManager();
   /** 外挂/图形字幕正在准备（IO/解析/提取），叠加在画面上方提示 */
@@ -143,7 +136,7 @@ export struct VideoPlayerPage {
   }
 
   aboutToAppear(): void {
-    this.ijkEngine.onChange((state: VideoState) => {
+    this.mpvEngine.onChange((state: VideoState) => {
       this.applyState(state);
     });
     // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
@@ -174,7 +167,7 @@ export struct VideoPlayerPage {
     this.setKeepScreenOn(state.playing || state.buffering || (state.loading && state.error === null));
     // 字幕轨表与选中项以 SubtitleManager 为唯一事实来源：引擎快照里的
     // subtitleTracks 在 open 之前是空的，直接采用会把菜单刷没
-    this.syncSubtitleState();
+    this.mergeExternalSubtitleTracks();
     this.speedLabel = PlaybackSpeeds.label(state.speed);
     if (state.error !== null) {
       Logger.warn('VideoPlayerPage', `播放失败: ${state.error}`);
@@ -184,66 +177,40 @@ export struct VideoPlayerPage {
     this.refreshPgsOverlay();
   }
 
-  /** 把 SubtitleManager 的轨表/选中项写回 UI 状态（内容不变则不触发重建） */
-  private syncSubtitleState(): void {
-    const tracks: SubtitleTrackInfo[] = this.subtitleManager.tracks();
-    const current: SubtitleTrackInfo[] = this.videoState.subtitleTracks;
-    let same: boolean = current.length === tracks.length;
-    if (same) {
-      for (let i = 0; i < tracks.length; i++) {
-        if (current[i].id !== tracks[i].id || current[i].label !== tracks[i].label ||
-          current[i].supported !== tracks[i].supported) {
-          same = false;
-          break;
-        }
-      }
+  /** 把外挂字幕候选并入 mpv 的内嵌轨表；外挂选中项优先显示 */
+  private mergeExternalSubtitleTracks(): void {
+    const embedded: SubtitleTrackInfo[] = this.videoState.subtitleTracks;
+    const external: SubtitleTrackInfo[] = this.subtitleManager.tracks();
+    if (external.length > 0) {
+      this.videoState.subtitleTracks = embedded.concat(external);
     }
-    if (!same) {
-      this.videoState.subtitleTracks = tracks;
+    const externalActive: number = this.subtitleManager.active();
+    if (externalActive !== SubtitleIds.OFF) {
+      this.videoState.selectedSubtitleId = externalActive;
     }
-    this.videoState.selectedSubtitleId = this.subtitleManager.active();
   }
 
-  /** XComponent 就绪：首次打开或重建后按当前进度重开 ijk */
-  private onSurfaceReady(context?: object): void {
-    if (context !== undefined && context !== null) {
-      this.ijkContext = context;
-    }
+  /** XComponent 就绪：首次打开或重建后按当前进度起播 mpv */
+  private onSurfaceReady(): void {
+    this.surfaceReady = true;
     if (this.playable === null) {
       this.open();
       return;
     }
-    this.startIjkPlayback(this.videoState.positionMs);
+    this.startMpvPlayback(this.videoState.positionMs);
   }
 
-  private startIjkPlayback(startMs: number): void {
-    if (this.playable === null || this.ijkContext === undefined) {
+  private startMpvPlayback(startMs: number): void {
+    if (this.playable === null || this.mpvStarted) {
       return;
     }
-    this.ijkStarted = true;
-    this.ijkEngine.open(this.playable, this.param.name, this.ijkContext, startMs,
-      this.probeAudioTracks, this.probeSelectedAudioId, this.subtitleManager.tracks(),
-      this.controller.getXComponentSurfaceId(), this.probeHdrType, this.preferHardwareDecode(),
-      this.subtitleManager.active());
-  }
-
-  /**
-   * 4K / 高码率 REMUX 软解通常跟不上；HDR 必须硬解。
-   * HEVC/AV1/VP9 的 1080p 以上也优先硬解，失败会由引擎自动回退 BUFFER 软解。
-   */
-  private preferHardwareDecode(): boolean {
-    if (this.probeHdrType > 0) {
-      return true;
-    }
-    if (this.probeVideoWidth >= 2560 || this.probeVideoHeight >= 1440) {
-      return true;
-    }
-    const codec: string = this.probeVideoCodec.toLowerCase();
-    if (this.probeVideoHeight >= 1000 &&
-      (codec === 'hevc' || codec === 'av1' || codec === 'vp9')) {
-      return true;
-    }
-    return false;
+    this.mpvStarted = true;
+    // 外挂字幕由叠加层渲染时，mpv 必须关闭内嵌字幕；否则交给 mpv 自动选择
+    const externalActive: number = this.subtitleManager.active();
+    const initialSubtitleId: number = externalActive !== SubtitleIds.OFF ?
+      SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
+    this.mpvEngine.open(this.playable, this.param.name, startMs, initialSubtitleId,
+      this.mpvDirectUrl, this.mpvHeaders);
   }
 
   aboutToDisappear(): void {
@@ -251,7 +218,7 @@ export struct VideoPlayerPage {
     this.clearPcrProbeTimer();
     this.clearHideTimer();
     this.clearSubtitleNoticeTimer();
-    this.ijkEngine.release();
+    this.mpvEngine.release();
     this.subtitleManager.release();
     this.pgsRequestSeq++;
     this.pgsLayers = [];
@@ -370,6 +337,32 @@ export struct VideoPlayerPage {
     }
   }
 
+  /**
+   * mpv 直连 WebDAV：避免再经本机回环代理（真机上 native 侧连 ArkTS TCP 服务不稳定），
+   * 直接把源 URL + Basic 认证头交给 mpv，FFmpeg 自己按 Range 读取。
+   */
+  private async prepareDirectSource(source: FileSource): Promise<void> {
+    this.mpvDirectUrl = '';
+    this.mpvHeaders = null;
+    if (source.type !== SourceType.WEBDAV || source.url.length === 0) {
+      return;
+    }
+    try {
+      const password: string = await this.container.repository!.passwordOf(source);
+      const base: string = source.url.endsWith('/') ?
+        source.url.substring(0, source.url.length - 1) : source.url;
+      const relative: string = this.param.path.startsWith('/') ?
+        this.param.path.substring(1) : this.param.path;
+      this.mpvDirectUrl = `${base}/${SourceUrl.encodePath(relative)}`;
+      this.mpvHeaders = MpvVideoEngine.basicAuthHeaders(source.username, password);
+      Logger.info('VideoPlayerPage', `mpv 直连 WebDAV: ${this.mpvDirectUrl}`);
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '构造 WebDAV 直连地址失败，回退本机代理');
+      this.mpvDirectUrl = '';
+      this.mpvHeaders = null;
+    }
+  }
+
   private async open(): Promise<void> {
     if (this.opened) {
       return;
@@ -397,33 +390,21 @@ export struct VideoPlayerPage {
       }
       this.playable = playable;
       this.usedStream = playable.url.length > 0;
-      Logger.info('VideoPlayerPage', `播放来源: ${this.usedStream ? 'stream ' + playable.url : 'fd ' + playable.fd}`);
-      const probe: FfmpegProbeResult | null = await FfmpegProbe.probe(playable);
-      if (probe !== null) {
-        this.probeAudioTracks = probe.audioTracks;
-        this.probeSelectedAudioId = probe.selectedAudioId;
-        this.probeHdrType = probe.hdrType;
-        this.probeVideoWidth = probe.videoWidth;
-        this.probeVideoHeight = probe.videoHeight;
-        this.probeVideoCodec = probe.videoCodec;
-      }
-      if (this.disposed) {
-        return;
-      }
-      // 统一字幕：内嵌轨来自探测，外挂候选来自同目录扫描，两份轨表收敛进 SubtitleManager
+      Logger.info('VideoPlayerPage', `播放来源: ${this.usedStream ? 'stream ' + playable.url : 'path ' + playable.path}`);
+      await this.prepareDirectSource(source);
+      // 内嵌字幕交给 mpv；这里只负责发现同目录外挂字幕，作为叠加层候选
       const cacheDir: string = this.container.context()?.cacheDir ?? '';
-      this.subtitleManager.configure(this.container.repository!, source, playable, cacheDir,
-        this.probeVideoWidth, this.probeVideoHeight);
-      this.subtitleManager.setEmbedded(probe !== null ? probe.subtitleTracks : []);
+      this.subtitleManager.configure(this.container.repository!, source, playable, cacheDir, 1920, 1080);
+      this.subtitleManager.setEmbedded([]);
       await this.subtitleManager.discover(VideoPlayerPage.parentOf(this.param.path),
         VideoPlayerPage.baseName(this.param.name));
       if (this.disposed) {
         return;
       }
-      this.syncSubtitleState();
+      this.mergeExternalSubtitleTracks();
       this.pickDefaultSubtitle();
-      if (this.ijkContext !== undefined) {
-        this.startIjkPlayback(0);
+      if (this.surfaceReady) {
+        this.startMpvPlayback(0);
       }
       this.scheduleHide();
       if (this.videoState.durationMs <= 0) {
@@ -463,36 +444,48 @@ export struct VideoPlayerPage {
    * 激活结果统一写回 videoState.selectedSubtitleId 与菜单勾选。
    */
   private handleSubtitleSelect(id: number): void {
+    // 容器内嵌字幕：交给 mpv 解码/渲染（文本 + PGS 图形字幕）
     if (id !== SubtitleIds.OFF && !SubtitleIds.isExternal(id)) {
       const track: SubtitleTrackInfo | null = this.findSubtitleTrack(id);
       if (track === null) {
         return;
       }
+      this.subtitleManager.resetActive();
+      this.hidePgsOverlay();
+      this.externalSubtitleText = '';
+      this.subtitlePreparing = false;
+      this.clearSubtitleNoticeTimer();
+      this.subtitleNotice = '';
+      this.videoState.selectedSubtitleId = id;
+      this.mpvEngine.setSubtitleSelection(id);
+      return;
     }
-    // 内嵌 PGS 要整文件扫描，用户很可能等不及又换了一条（或干脆关掉）；
-    // 旧任务返回时不能再去改状态，否则会把新选择的状态/勾选冲掉
+    // 关闭字幕
+    if (id === SubtitleIds.OFF) {
+      this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
+      this.subtitleManager.resetActive();
+      this.hidePgsOverlay();
+      this.externalSubtitleText = '';
+      this.subtitlePreparing = false;
+      this.clearSubtitleNoticeTimer();
+      this.subtitleNotice = '';
+      this.videoState.selectedSubtitleId = SubtitleIds.OFF;
+      return;
+    }
+    // 外挂字幕：mpv 关闭内嵌轨，改由 SubtitleManager 叠加层渲染文本 / SUP
     const seq: number = ++this.subtitleSelectSeq;
-    // 引擎只记录选中状态；所有字幕轨都不再交给 ijk 解码（timedText 对零时长
-    // 字幕包只显示一帧，PGS 也无法渲染）
-    this.ijkEngine.setSubtitleSelection(id);
+    this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
     this.videoState.selectedSubtitleId = id;
     this.subtitlePreparing = false;
     this.clearSubtitleNoticeTimer();
     this.subtitleNotice = '';
-    // 切换瞬间先撤掉旧 PGS 图层：activate 会释放旧资源，避免界面上残留已释放的 PixelMap
     this.hidePgsOverlay();
-    const preparing: boolean = id !== SubtitleIds.OFF;
-    if (preparing) {
-      // 文本字幕要读取/解析，内嵌文本与内嵌 PGS 还要整文件扫描，先给"准备中"反馈
-      this.subtitlePreparing = true;
-    }
-    // 内嵌字幕从当前播放位置附近开始扫描（seek），避免大文件从头整片扫描导致字幕迟迟不出现
-    const startMs: number = id === SubtitleIds.OFF ? 0 : this.videoState.positionMs;
+    this.subtitlePreparing = true;
+    const startMs: number = this.videoState.positionMs;
     this.subtitleManager.activate(id, startMs).then((result: string) => {
       if (this.disposed) {
         return;
       }
-      // 已被后续选择取代：这次加载的成败都不再代表当前状态（管理器内部也会丢弃过期结果）
       if (seq !== this.subtitleSelectSeq) {
         return;
       }
@@ -511,7 +504,6 @@ export struct VideoPlayerPage {
       if (this.subtitleNotice.length > 0) {
         this.subtitleNotice = '';
       }
-      // PGS 资源就绪后立即驱动一次叠加层（进度轮询要等下一个 500ms）
       this.externalSubtitleText = this.pickExternalText();
       this.refreshPgsOverlay();
     }).catch((err: Error) => {
@@ -521,21 +513,20 @@ export struct VideoPlayerPage {
         Logger.warn('VideoPlayerPage', `字幕激活异常 id=${id} ${err.message}`);
       }
     });
-    // 文本字幕立即清一次残留文本，避免旧字幕停留到新轨解析完成
     this.externalSubtitleText = '';
   }
 
   /** 激活失败：内外状态一并回退到"关闭字幕"，避免菜单勾着一条显示不出来的轨 */
   private revertSubtitleSelection(): void {
     this.subtitleManager.resetActive();
-    this.ijkEngine.setSubtitleSelection(SubtitleIds.OFF);
+    this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
     this.videoState.selectedSubtitleId = SubtitleIds.OFF;
     this.externalSubtitleText = '';
     this.hidePgsOverlay();
   }
 
   private findSubtitleTrack(id: number): SubtitleTrackInfo | null {
-    for (const track of this.subtitleManager.tracks()) {
+    for (const track of this.videoState.subtitleTracks) {
       if (track.id === id) {
         return track;
       }
@@ -568,15 +559,12 @@ export struct VideoPlayerPage {
     return slash > 0 ? trimmed.substring(0, slash) : '/';
   }
 
-  /** ijk 画面宽高比；引擎未上报时用 FFmpeg 探测结果，仍未知则按 16:9 */
-  private ijkAspectRatio(): number {
+  /** 画面宽高比；mpv 尚未上报时按 16:9 */
+  private videoAspectRatio(): number {
     const width: number = this.videoState.videoWidth;
     const height: number = this.videoState.videoHeight;
     if (width > 0 && height > 0) {
       return width / height;
-    }
-    if (this.probeVideoWidth > 0 && this.probeVideoHeight > 0) {
-      return this.probeVideoWidth / this.probeVideoHeight;
     }
     return 16 / 9;
   }
@@ -599,7 +587,7 @@ export struct VideoPlayerPage {
    * 视频比屏幕更窄（如 4:3）时按高度铺满、左右留黑边，绝不裁切或拉伸。
    */
   private videoBoxWidth(): Length {
-    const ratio: number = this.ijkAspectRatio();
+    const ratio: number = this.videoAspectRatio();
     if (this.areaWidth <= 0 || this.areaHeight <= 0) {
       return '100%';
     }
@@ -608,7 +596,7 @@ export struct VideoPlayerPage {
   }
 
   private videoBoxHeight(): Length {
-    const ratio: number = this.ijkAspectRatio();
+    const ratio: number = this.videoAspectRatio();
     if (this.areaWidth <= 0 || this.areaHeight <= 0) {
       return '100%';
     }
@@ -677,26 +665,21 @@ export struct VideoPlayerPage {
     this.scheduleHide();
   }
 
-  /** 统一控制：全部走 ijkplayer 单流 */
+  /** 统一控制：全部走 mpv 单流 */
   private controllerToggle(): void {
-    this.ijkEngine.toggle();
+    this.mpvEngine.toggle();
   }
 
   private controllerSeekTo(positionMs: number): void {
-    this.ijkEngine.seekTo(positionMs);
-    // seek 后内嵌字幕要按新位置重新做窗口提取，否则拖到未扫描区域会一直无字幕
-    const active: number = this.subtitleManager.active();
-    if (active !== SubtitleIds.OFF && !SubtitleIds.isExternal(active)) {
-      this.handleSubtitleSelect(active);
-    }
+    this.mpvEngine.seekTo(positionMs);
   }
 
   private controllerSetSpeed(speed: number): void {
-    this.ijkEngine.setSpeed(speed);
+    this.mpvEngine.setSpeed(speed);
   }
 
   private controllerSelectTrack(index: number): void {
-    this.ijkEngine.selectAudioTrack(index);
+    this.mpvEngine.selectAudioTrack(index);
   }
 
   private showSeekHint(text: string): void {
@@ -709,20 +692,18 @@ export struct VideoPlayerPage {
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
-        // ijkplayer 单流：按原始比例显示，以高度铺满、宽度按宽高比计算，两侧留黑边
+        // mpv 单流：按原始比例显示，以高度铺满、宽度按宽高比计算，两侧留黑边
         Column() {
-          // PGS 叠加层与画面共用同一个宽高比容器，百分比坐标直接映射到画面区域
+          // 外挂 SUP 叠加层与画面共用同一个宽高比容器，百分比坐标直接映射到画面区域
           Stack({ alignContent: Alignment.Center }) {
             XComponent({
-              id: 'tomato_video_ijk',
               type: XComponentType.SURFACE,
-              libraryname: 'ijkplayer_napi',
-              controller: this.controller
+              controller: this.mpvEngine.player
             })
               .width('100%')
               .height('100%')
-              .onLoad((context?: object) => {
-                this.onSurfaceReady(context);
+              .onLoad(() => {
+                this.onSurfaceReady();
               })
             ForEach(this.pgsLayers, (layer: PgsOverlayLayer) => {
               Image(layer.pixelMap)
@@ -946,7 +927,7 @@ export struct VideoPlayerPage {
           .fontColor(Color.White)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.videoState.buffering ? '缓冲中…' : 'ijk')
+        Text(this.videoState.buffering ? '缓冲中…' : 'mpv')
           .fontSize(11)
           .fontColor(Color.White)
       }

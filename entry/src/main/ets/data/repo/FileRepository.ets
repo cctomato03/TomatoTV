@@ -27,6 +27,11 @@ export class FileRepository {
     this.cache = cache;
   }
 
+  /** 供 mpv 直连远程源时构造 Basic 认证头 */
+  async passwordOf(source: FileSource): Promise<string> {
+    return await this.resolver.passwordOf(source);
+  }
+
   async clientFor(source: FileSource): Promise<FileSystemClient> {
     const existing: FileSystemClient | undefined = this.clients.get(source.id);
     if (existing !== undefined) {
