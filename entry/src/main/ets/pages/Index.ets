@@ -25,6 +25,8 @@ struct Index {
   /** 沉浸式全屏下，状态栏/导航条避让高度（px，来自 AppStorage；使用时转 vp） */
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_BOTTOM) safeBottomPx: number = 0;
+  /** 视频全屏播放期间不使用 Navigation 的安全区 padding，画面直接铺满窗口 */
+  @StorageLink(SafeArea.KEY_VIDEO_FULLSCREEN) videoFullscreen: boolean = false;
   private onSettingsChanged: () => void = () => {
     this.applySettings();
   };
@@ -58,8 +60,8 @@ struct Index {
     .width('100%')
     .height('100%')
     .padding({
-      top: this.getUIContext().px2vp(this.safeTopPx),
-      bottom: this.getUIContext().px2vp(this.safeBottomPx)
+      top: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeTopPx),
+      bottom: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeBottomPx)
     })
     .backgroundColor($r('app.color.surface'))
     .onAreaChange((oldValue: Area, newValue: Area) => {

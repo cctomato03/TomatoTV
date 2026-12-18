@@ -12,6 +12,11 @@ export interface AudioMetadata {
   title: string;
   artist: string;
   album: string;
+  albumArtist: string;
+  composer: string;
+  genre: string;
+  date: string;
+  comment: string;
   albumArt: image.PixelMap | null;
 }
 
@@ -27,6 +32,10 @@ export class AudioEngine {
   };
   private onPreviousRequest: () => void = () => {
   };
+  /** 单曲自然播完后的动作（由页面按播放模式决定重播/下一首/随机） */
+  private onCompleted: () => void = () => {
+    this.onNextRequest();
+  };
 
   onChange(listener: AudioListener): void {
     this.listener = listener;
@@ -35,6 +44,11 @@ export class AudioEngine {
   bindSessionCommands(onNext: () => void, onPrevious: () => void): void {
     this.onNextRequest = onNext;
     this.onPreviousRequest = onPrevious;
+  }
+
+  /** 自然播放结束：由页面按当前播放模式处理，区别于播控中心的“下一首” */
+  bindCompletion(onCompleted: () => void): void {
+    this.onCompleted = onCompleted;
   }
 
   setPlaylistState(playlist: PlaylistItem[], index: number): void {
@@ -49,6 +63,11 @@ export class AudioEngine {
       title: this.state.title,
       artist: this.state.artist,
       album: this.state.album,
+      albumArtist: this.state.albumArtist,
+      composer: this.state.composer,
+      genre: this.state.genre,
+      date: this.state.date,
+      comment: this.state.comment,
       playing: this.state.playing,
       durationMs: this.state.durationMs,
       positionMs: this.state.positionMs,
@@ -84,6 +103,11 @@ export class AudioEngine {
     this.state.title = meta.title;
     this.state.artist = meta.artist;
     this.state.album = meta.album;
+    this.state.albumArtist = meta.albumArtist;
+    this.state.composer = meta.composer;
+    this.state.genre = meta.genre;
+    this.state.date = meta.date;
+    this.state.comment = meta.comment;
     this.state.albumArt = meta.albumArt;
     this.emit();
     this.publishSessionMetadata();
@@ -207,7 +231,24 @@ export class AudioEngine {
     if (next === 'completed') {
       this.state.playing = false;
       this.emit();
-      this.onNextRequest();
+      this.onCompleted();
+    }
+  }
+
+  /** 从头重播当前曲目（单曲循环用） */
+  async replay(): Promise<void> {
+    const player: media.AVPlayer | null = this.player;
+    if (player === null) {
+      return;
+    }
+    try {
+      await player.seek(0);
+      this.state.positionMs = 0;
+      this.state.playing = true;
+      this.emit();
+      await player.play();
+    } catch (err) {
+      Logger.error('AudioEngine', '重播当前曲目失败', err as Error);
     }
   }
 
@@ -266,7 +307,17 @@ export class AudioEngine {
    */
   static async readMetadataFromParts(head: ArrayBuffer, tail: ArrayBuffer, fileSize: number,
     fallbackName: string): Promise<AudioMetadata> {
-    const result: AudioMetadata = { title: fallbackName, artist: '', album: '', albumArt: null };
+    const result: AudioMetadata = {
+      title: fallbackName,
+      artist: '',
+      album: '',
+      albumArtist: '',
+      composer: '',
+      genre: '',
+      date: '',
+      comment: '',
+      albumArt: null
+    };
     if (head.byteLength === 0) {
       return result;
     }
@@ -310,6 +361,21 @@ export class AudioEngine {
       if (meta.album !== undefined) {
         result.album = meta.album;
       }
+      if (meta.albumArtist !== undefined) {
+        result.albumArtist = meta.albumArtist;
+      }
+      if (meta.composer !== undefined) {
+        result.composer = meta.composer;
+      }
+      if (meta.genre !== undefined) {
+        result.genre = meta.genre;
+      }
+      if (meta.dateTime !== undefined) {
+        result.date = meta.dateTime;
+      }
+      if (meta.description !== undefined) {
+        result.comment = meta.description;
+      }
       try {
         result.albumArt = await extractor.fetchAlbumCover();
       } catch (err) {
@@ -333,7 +399,17 @@ export class AudioEngine {
 
   /** 读取元数据（标题/艺术家/专辑/封面） */
   static async readMetadata(source: PlayableMedia, fallbackName: string): Promise<AudioMetadata> {
-    const result: AudioMetadata = { title: fallbackName, artist: '', album: '', albumArt: null };
+    const result: AudioMetadata = {
+      title: fallbackName,
+      artist: '',
+      album: '',
+      albumArtist: '',
+      composer: '',
+      genre: '',
+      date: '',
+      comment: '',
+      albumArt: null
+    };
     // 远程流式播放时元数据解析器只能读 fd/dataSrc，读 URL 会失败；
     // 为了不把整个音频文件下载下来，流式播放先用文件名，元数据留空。
     if (source.fd < 0 && source.url.length > 0) {
@@ -355,6 +431,21 @@ export class AudioEngine {
       }
       if (meta.album !== undefined) {
         result.album = meta.album;
+      }
+      if (meta.albumArtist !== undefined) {
+        result.albumArtist = meta.albumArtist;
+      }
+      if (meta.composer !== undefined) {
+        result.composer = meta.composer;
+      }
+      if (meta.genre !== undefined) {
+        result.genre = meta.genre;
+      }
+      if (meta.dateTime !== undefined) {
+        result.date = meta.dateTime;
+      }
+      if (meta.description !== undefined) {
+        result.comment = meta.description;
       }
       try {
         result.albumArt = await extractor.fetchAlbumCover();

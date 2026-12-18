@@ -18,10 +18,15 @@ import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
 import { window } from '@kit.ArkUI';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 const HIDE_DELAY_MS: number = 4000;
 const SUBTITLE_NOTICE_MS: number = 4000;
 const SEEK_STEP_MS: number = 10000;
+/** 横向拖动进度：每 vp 位移对应的时长（越大越敏感），避免随手一滑就跨几十分钟 */
+const GESTURE_SEEK_MS_PER_VP: number = 250;
+/** 右侧上下滑动 60% 屏高可把音量从 0 调到 100 */
+const GESTURE_VOLUME_SPAN_RATIO: number = 0.6;
 const TOOL_WIDTH: number = 78;
 const TOOL_HEIGHT: number = 38;
 
@@ -38,9 +43,21 @@ export struct VideoPlayerPage {
   @State seekHint: string = '';
   @State speedLabel: string = '1x';
   @State pcrDurationMs: number = 0;
+  /** 右侧上下滑手势控制的播放音量（0-100） */
+  @State volumePercent: number = 100;
+  /** 左侧上下滑手势控制的窗口亮度（0-100） */
+  @State brightnessPercent: number = 50;
   /** 播放区域可用宽高（vp），由 onAreaChange 得到；用于按"完整显示"计算画面尺寸 */
   @State areaWidth: number = 0;
   @State areaHeight: number = 0;
+  /** 状态栏是否随工具栏显示 */
+  @State statusBarVisible: boolean = true;
+  /** 缓冲提示：短暂缓冲（如切字幕）不闪加载圈，持续缓冲才显示 */
+  @State showBufferingOverlay: boolean = false;
+  /** 当前方向下的状态栏高度（vp），工具栏显示时标题栏需要下移 */
+  @State statusBarInsetVp: number = 0;
+  /** 底部手势条避让高度（vp），避免工具栏按钮贴住系统横条 */
+  @State bottomInsetVp: number = 0;
 
   private mpvEngine: MpvVideoEngine = new MpvVideoEngine();
   private playable: PlayableMedia | null = null;
@@ -74,6 +91,15 @@ export struct VideoPlayerPage {
   private disposed: boolean = false;
   private pcrProbeTimer: number = -1;
   private pcrProbeAttempts: number = 0;
+  /** 当前上下滑手势控制的是音量还是亮度 */
+  private gestureSide: string = '';
+  private gestureStartVolume: number = 100;
+  private gestureStartBrightness: number = 0.5;
+  private gestureHintTimer: number = -1;
+  private brightnessChanged: boolean = false;
+  private bufferingTimer: number = -1;
+  /** 切字幕后的缓冲宽限期：这段时间内的 buffering 不展示加载圈 */
+  private subtitleSwitchGraceUntil: number = 0;
 
   /** 系统时长不可用（常见于 BDAV .m2ts）时用 PCR 探测结果驱动进度条（规范 §9.3） */
   private effectiveDuration(): number {
@@ -142,12 +168,18 @@ export struct VideoPlayerPage {
     // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
     this.setKeepScreenOn(true);
     this.fullscreen = VideoPlayerPage.goesFullscreen();
-    // 只有真正全屏（手机/平板旋转横屏）才隐藏状态栏；智慧屏/2in1 保持状态栏可见
+    // 状态栏跟随顶部工具栏显隐；智慧屏/2in1 保持普通深色系统栏
     if (this.fullscreen) {
-      WindowTheme.immersive('#000000');
+      // 先关闭 Navigation 的安全区 padding，让画面真正铺满窗口；
+      // 否则状态栏显隐会改变 padding，导致画面被重新测量。
+      SafeArea.enterVideoFullscreen();
+      WindowTheme.enterVideoPlayback();
+      this.refreshStatusBarInset();
+      this.initBrightness();
     } else {
       WindowTheme.dark('#000000');
     }
+    this.volumePercent = Math.round(this.mpvEngine.volumePercent());
     this.enterLandscape();
   }
 
@@ -169,12 +201,41 @@ export struct VideoPlayerPage {
     // subtitleTracks 在 open 之前是空的，直接采用会把菜单刷没
     this.mergeExternalSubtitleTracks();
     this.speedLabel = PlaybackSpeeds.label(state.speed);
+    this.updateBuffering(state);
     if (state.error !== null) {
       Logger.warn('VideoPlayerPage', `播放失败: ${state.error}`);
     }
     // 进度/开关变化：外挂文本按进度取当前 cue，PGS 按进度换帧
     this.externalSubtitleText = this.pickExternalText();
     this.refreshPgsOverlay();
+  }
+
+  /**
+   * 缓冲提示去抖：切换字幕/音轨时 mpv 会短暂上报 buffering，
+   * 立即显示加载圈会让用户误以为播放中断；只有持续缓冲才显示。
+   */
+  private updateBuffering(state: VideoState): void {
+    if (!state.buffering) {
+      if (this.bufferingTimer !== -1) {
+        clearTimeout(this.bufferingTimer);
+        this.bufferingTimer = -1;
+      }
+      if (this.showBufferingOverlay) {
+        this.showBufferingOverlay = false;
+      }
+      return;
+    }
+    if (this.showBufferingOverlay || this.bufferingTimer !== -1) {
+      return;
+    }
+    const graceLeft: number = this.subtitleSwitchGraceUntil - Date.now();
+    const delay: number = graceLeft > 0 ? graceLeft + 400 : 400;
+    this.bufferingTimer = setTimeout(() => {
+      this.bufferingTimer = -1;
+      if (!this.disposed && this.videoState.buffering) {
+        this.showBufferingOverlay = true;
+      }
+    }, delay);
   }
 
   /** 把外挂字幕候选并入 mpv 的内嵌轨表；外挂选中项优先显示 */
@@ -205,10 +266,11 @@ export struct VideoPlayerPage {
       return;
     }
     this.mpvStarted = true;
-    // 外挂字幕由叠加层渲染时，mpv 必须关闭内嵌字幕；否则交给 mpv 自动选择
+    // 外挂字幕由叠加层渲染时，mpv 必须关闭内嵌字幕；否则交给 mpv 自动选择。
+    // 默认会挂载第一个外挂文本字幕（仍在后台加载）时也先关闭内嵌轨，避免内外字幕同时闪一下。
     const externalActive: number = this.subtitleManager.active();
-    const initialSubtitleId: number = externalActive !== SubtitleIds.OFF ?
-      SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
+    const useExternal: boolean = externalActive !== SubtitleIds.OFF || this.hasDefaultExternalText();
+    const initialSubtitleId: number = useExternal ? SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
     this.mpvEngine.open(this.playable, this.param.name, startMs, initialSubtitleId,
       this.mpvDirectUrl, this.mpvHeaders);
   }
@@ -218,17 +280,109 @@ export struct VideoPlayerPage {
     this.clearPcrProbeTimer();
     this.clearHideTimer();
     this.clearSubtitleNoticeTimer();
+    if (this.bufferingTimer !== -1) {
+      clearTimeout(this.bufferingTimer);
+      this.bufferingTimer = -1;
+    }
     this.mpvEngine.release();
     this.subtitleManager.release();
     this.pgsRequestSeq++;
     this.pgsLayers = [];
     this.pgsDisplayIndex = -1;
     this.setKeepScreenOn(false);
+    this.clearGestureHintTimer();
+    this.restoreBrightness();
     this.exitLandscape();
     if (this.fullscreen) {
-      WindowTheme.exitImmersive();
+      WindowTheme.leaveVideoPlayback();
+      SafeArea.exitVideoFullscreen();
     } else {
       WindowTheme.light();
+    }
+  }
+
+  /**
+   * 直接读取当前方向的窗口避让区，避免使用全局缓存的竖屏状态栏高度。
+   * 只在 >0 时更新：状态栏暂时隐藏时保留上次高度，重新显示时标题栏不会跳动。
+   */
+  private refreshStatusBarInset(): void {
+    const stage: window.WindowStage | null = this.container.windowStage();
+    if (stage === null) {
+      return;
+    }
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      const system: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
+      const heightPx: number = system.topRect.height;
+      if (heightPx > 0) {
+        this.statusBarInsetVp = this.getUIContext().px2vp(heightPx);
+      }
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '读取状态栏高度失败');
+    }
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      const indicator: window.AvoidArea =
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
+      const bottomPx: number = indicator.bottomRect.height;
+      if (bottomPx > 0) {
+        this.bottomInsetVp = this.getUIContext().px2vp(bottomPx);
+      }
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '读取底部手势条高度失败');
+    }
+  }
+
+  /** 记录系统当前亮度作为手势起点；-1 表示跟随系统，按 50% 起调 */
+  private initBrightness(): void {
+    const stage: window.WindowStage | null = this.container.windowStage();
+    if (stage === null) {
+      return;
+    }
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      const current: number = win.getWindowProperties().brightness;
+      this.gestureStartBrightness = current >= 0 ? current : 0.5;
+      this.brightnessPercent = Math.round(this.gestureStartBrightness * 100);
+    } catch (err) {
+      this.gestureStartBrightness = 0.5;
+      this.brightnessPercent = 50;
+    }
+  }
+
+  private applyBrightness(level: number): void {
+    const stage: window.WindowStage | null = this.container.windowStage();
+    if (stage === null) {
+      return;
+    }
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      this.brightnessChanged = true;
+      win.setWindowBrightness(level).catch((err: BusinessError) => {
+        Logger.warn('VideoPlayerPage', `设置窗口亮度失败 code=${err.code}`);
+      });
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '获取主窗口失败（亮度设置）');
+    }
+  }
+
+  /** 退出页面时把窗口亮度交还给系统，避免影响其他页面 */
+  private restoreBrightness(): void {
+    if (!this.brightnessChanged) {
+      return;
+    }
+    this.brightnessChanged = false;
+    const stage: window.WindowStage | null = this.container.windowStage();
+    if (stage === null) {
+      return;
+    }
+    try {
+      const win: window.Window = stage.getMainWindowSync();
+      win.setWindowBrightness(-1).catch((err: BusinessError) => {
+        Logger.warn('VideoPlayerPage', `恢复窗口亮度失败 code=${err.code}`);
+      });
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '获取主窗口失败（恢复亮度）');
     }
   }
 
@@ -326,13 +480,24 @@ export struct VideoPlayerPage {
   private scheduleHide(): void {
     this.clearHideTimer();
     this.hideTimer = setTimeout(() => {
-      this.controlsVisible = false;
+      this.setControlsVisible(false);
     }, HIDE_DELAY_MS);
   }
 
+  private setControlsVisible(visible: boolean): void {
+    this.controlsVisible = visible;
+    // 标题栏与系统状态栏一起显隐；画面铺满窗口由 SafeArea.enterVideoFullscreen 保证，
+    // 状态栏变化不会再改变 Navigation 的 padding，因此画面尺寸保持稳定。
+    if (this.fullscreen) {
+      this.statusBarVisible = visible;
+      WindowTheme.setStatusBarVisible(visible);
+    }
+  }
+
   private toggleControls(): void {
-    this.controlsVisible = !this.controlsVisible;
-    if (this.controlsVisible) {
+    const visible: boolean = !this.controlsVisible;
+    this.setControlsVisible(visible);
+    if (visible) {
       this.scheduleHide();
     }
   }
@@ -421,6 +586,15 @@ export struct VideoPlayerPage {
    * 默认字幕策略：第一个外挂文本字幕（优先且无需 selectTrack），否则第一个内嵌文本轨，
    * 全都没有则保持关闭。PGS/图形字幕不默认挂载（用户手动选择时才提取解析）。
    */
+  private hasDefaultExternalText(): boolean {
+    for (const track of this.subtitleManager.tracks()) {
+      if (track.origin === SubtitleOrigin.EXTERNAL && track.kind === SubtitleKind.TEXT) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private pickDefaultSubtitle(): void {
     const tracks: SubtitleTrackInfo[] = this.subtitleManager.tracks();
     for (const track of tracks) {
@@ -444,14 +618,18 @@ export struct VideoPlayerPage {
    * 激活结果统一写回 videoState.selectedSubtitleId 与菜单勾选。
    */
   private handleSubtitleSelect(id: number): void {
+    // 切字幕期间不要因为 mpv 短暂的 buffering 上报就显示加载圈
+    this.subtitleSwitchGraceUntil = Date.now() + 1500;
     // 容器内嵌字幕：交给 mpv 解码/渲染（文本 + PGS 图形字幕）
     if (id !== SubtitleIds.OFF && !SubtitleIds.isExternal(id)) {
       const track: SubtitleTrackInfo | null = this.findSubtitleTrack(id);
-      if (track === null) {
+      if (track === null || this.videoState.selectedSubtitleId === id) {
         return;
       }
-      this.subtitleManager.resetActive();
-      this.hidePgsOverlay();
+      if (this.subtitleManager.active() !== SubtitleIds.OFF) {
+        this.subtitleManager.resetActive();
+        this.hidePgsOverlay();
+      }
       this.externalSubtitleText = '';
       this.subtitlePreparing = false;
       this.clearSubtitleNoticeTimer();
@@ -460,11 +638,15 @@ export struct VideoPlayerPage {
       this.mpvEngine.setSubtitleSelection(id);
       return;
     }
-    // 关闭字幕
+    // 关闭字幕：已经关闭时不再重复设置，避免 mpv 轨道重建
     if (id === SubtitleIds.OFF) {
-      this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
-      this.subtitleManager.resetActive();
-      this.hidePgsOverlay();
+      if (this.subtitleManager.active() !== SubtitleIds.OFF) {
+        this.subtitleManager.resetActive();
+        this.hidePgsOverlay();
+      }
+      if (this.mpvEngine.currentSubtitleId() !== SubtitleIds.OFF) {
+        this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
+      }
       this.externalSubtitleText = '';
       this.subtitlePreparing = false;
       this.clearSubtitleNoticeTimer();
@@ -472,57 +654,36 @@ export struct VideoPlayerPage {
       this.videoState.selectedSubtitleId = SubtitleIds.OFF;
       return;
     }
-    // 外挂字幕：mpv 关闭内嵌轨，改由 SubtitleManager 叠加层渲染文本 / SUP
+    // 外挂字幕：先在后台完整加载/解析，成功后再切换叠加层与 mpv 选中项。
+    // 加载期间保持当前字幕继续显示，视频播放不受任何影响。
     const seq: number = ++this.subtitleSelectSeq;
-    this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
-    this.videoState.selectedSubtitleId = id;
-    this.subtitlePreparing = false;
     this.clearSubtitleNoticeTimer();
     this.subtitleNotice = '';
-    this.hidePgsOverlay();
-    this.subtitlePreparing = true;
-    const startMs: number = this.videoState.positionMs;
-    this.subtitleManager.activate(id, startMs).then((result: string) => {
-      if (this.disposed) {
-        return;
-      }
-      if (seq !== this.subtitleSelectSeq) {
-        return;
-      }
-      if (result === SubtitleLoadResult.UNSUPPORTED) {
-        this.revertSubtitleSelection();
-        this.showSubtitleNotice('该字幕格式暂不支持显示');
+    this.subtitleManager.prepareExternal(id).then((result: string) => {
+      if (this.disposed || seq !== this.subtitleSelectSeq) {
         return;
       }
       if (result !== SubtitleLoadResult.OK) {
-        this.revertSubtitleSelection();
-        this.showSubtitleNotice('字幕加载失败');
-        Logger.warn('VideoPlayerPage', `字幕激活失败 id=${id} result=${result}`);
+        // 新字幕不可用：保留原来正在显示的字幕，只给一次提示
+        this.showSubtitleNotice(result === SubtitleLoadResult.UNSUPPORTED ?
+          '该字幕格式暂不支持显示' : '字幕加载失败');
+        Logger.warn('VideoPlayerPage', `字幕后台加载失败 id=${id} result=${result}`);
         return;
       }
-      this.subtitlePreparing = false;
-      if (this.subtitleNotice.length > 0) {
-        this.subtitleNotice = '';
+      // 提交：关闭 mpv 内嵌字幕，改用 SubtitleManager 叠加层渲染文本 / SUP。
+      // 已经是关闭状态时不再调用，避免 mpv 因重复设置 sid 产生一次无谓的轨道重建。
+      if (this.mpvEngine.currentSubtitleId() !== SubtitleIds.OFF) {
+        this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
       }
+      this.videoState.selectedSubtitleId = id;
       this.externalSubtitleText = this.pickExternalText();
       this.refreshPgsOverlay();
     }).catch((err: Error) => {
       if (!this.disposed && seq === this.subtitleSelectSeq) {
-        this.revertSubtitleSelection();
         this.showSubtitleNotice('字幕加载失败');
-        Logger.warn('VideoPlayerPage', `字幕激活异常 id=${id} ${err.message}`);
+        Logger.warn('VideoPlayerPage', `字幕后台加载异常 id=${id} ${err.message}`);
       }
     });
-    this.externalSubtitleText = '';
-  }
-
-  /** 激活失败：内外状态一并回退到"关闭字幕"，避免菜单勾着一条显示不出来的轨 */
-  private revertSubtitleSelection(): void {
-    this.subtitleManager.resetActive();
-    this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
-    this.videoState.selectedSubtitleId = SubtitleIds.OFF;
-    this.externalSubtitleText = '';
-    this.hidePgsOverlay();
   }
 
   private findSubtitleTrack(id: number): SubtitleTrackInfo | null {
@@ -689,6 +850,89 @@ export struct VideoPlayerPage {
     }, 900);
   }
 
+  private clampPosition(target: number): number {
+    const duration: number = this.effectiveDuration();
+    let value: number = target;
+    if (value < 0) {
+      value = 0;
+    }
+    if (duration > 0 && value > duration) {
+      value = duration;
+    }
+    return value;
+  }
+
+  private beginVerticalGesture(event: GestureEvent): void {
+    const half: number = this.areaWidth > 0 ? this.areaWidth / 2 : 0;
+    let localX: number = half;
+    if (event.fingerList.length > 0) {
+      localX = event.fingerList[0].localX;
+    }
+    // 左半屏调亮度，右半屏调音量（与主流播放器一致）
+    this.gestureSide = localX < half ? 'brightness' : 'volume';
+    this.gestureStartVolume = this.volumePercent;
+    this.gestureStartBrightness = this.brightnessPercent / 100;
+  }
+
+  private updateVerticalGesture(event: GestureEvent): void {
+    const height: number = this.areaHeight > 0 ? this.areaHeight : 360;
+    const span: number = height * GESTURE_VOLUME_SPAN_RATIO;
+    if (span <= 0) {
+      return;
+    }
+    // 向上滑（offsetY 为负）增大，向下滑减小；跨过 60% 屏高即 0→100
+    const ratio: number = -event.offsetY / span;
+    if (this.gestureSide === 'brightness') {
+      let level: number = this.gestureStartBrightness + ratio;
+      if (level < 0.05) {
+        level = 0.05;
+      }
+      if (level > 1) {
+        level = 1;
+      }
+      this.brightnessPercent = Math.round(level * 100);
+      this.applyBrightness(level);
+      this.showGestureHint(`亮度 ${this.brightnessPercent}%`);
+      return;
+    }
+    let volume: number = this.gestureStartVolume + ratio * 100;
+    if (volume < 0) {
+      volume = 0;
+    }
+    if (volume > 100) {
+      volume = 100;
+    }
+    this.volumePercent = Math.round(volume);
+    this.mpvEngine.setVolumePercent(this.volumePercent);
+    this.showGestureHint(`音量 ${this.volumePercent}%`);
+  }
+
+  private endVerticalGesture(): void {
+    this.gestureSide = '';
+    this.clearGestureHintTimer();
+    this.gestureHintTimer = setTimeout(() => {
+      this.gestureHintTimer = -1;
+      this.seekHint = '';
+    }, 700);
+    this.scheduleHide();
+  }
+
+  private showGestureHint(text: string): void {
+    this.seekHint = text;
+    this.clearGestureHintTimer();
+    this.gestureHintTimer = setTimeout(() => {
+      this.gestureHintTimer = -1;
+      this.seekHint = '';
+    }, 700);
+  }
+
+  private clearGestureHintTimer(): void {
+    if (this.gestureHintTimer !== -1) {
+      clearTimeout(this.gestureHintTimer);
+      this.gestureHintTimer = -1;
+    }
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -745,7 +989,7 @@ export struct VideoPlayerPage {
               .borderRadius(16)
           }
           // 快进/切轨/拖动进度时的等待反馈：不仅首帧加载，缓冲与 seek 中也会显示
-          if (this.videoState.loading || this.videoState.buffering) {
+          if (this.videoState.loading || this.showBufferingOverlay) {
             Column() {
               LoadingProgress()
                 .width(44)
@@ -796,7 +1040,11 @@ export struct VideoPlayerPage {
           .width('100%')
           .height('100%')
           .justifyContent(FlexAlign.End)
-          .padding({ left: 24, right: 24, bottom: this.controlsVisible ? 104 : 40 })
+          .padding({
+            left: 24,
+            right: 24,
+            bottom: this.controlsVisible ? 118 + Math.max(0, this.bottomInsetVp) : 40
+          })
           .hitTestBehavior(HitTestMode.None)
         }
 
@@ -852,6 +1100,9 @@ export struct VideoPlayerPage {
         // 旋转/窗口尺寸变化时重新计算画面显示区域（横竖屏都会触发）
         this.areaWidth = this.lengthToNumber(newArea.width);
         this.areaHeight = this.lengthToNumber(newArea.height);
+        if (this.fullscreen) {
+          this.refreshStatusBarInset();
+        }
       })
       .onKeyEvent((event: KeyEvent) => {
         if (event.type !== KeyType.Down) {
@@ -861,7 +1112,7 @@ export struct VideoPlayerPage {
         if (code === KeyCode.KEYCODE_SPACE || code === KeyCode.KEYCODE_MEDIA_PLAY_PAUSE ||
           code === KeyCode.KEYCODE_ENTER || code === KeyCode.KEYCODE_DPAD_CENTER) {
           this.controllerToggle();
-          this.controlsVisible = true;
+          this.setControlsVisible(true);
           this.scheduleHide();
           return;
         }
@@ -874,35 +1125,41 @@ export struct VideoPlayerPage {
         }
       })
       .gesture(
-        PanGesture({ direction: PanDirection.Horizontal })
-          .onActionStart(() => {
-            this.dragging = true;
-            this.dragValue = this.videoState.positionMs;
-          })
-          .onActionUpdate((event: GestureEvent) => {
-            if (this.effectiveDuration() <= 0) {
-              return;
-            }
-            const ratio: number = event.offsetX / 360;
-            let target: number = this.dragValue + ratio * this.effectiveDuration();
-            if (target < 0) {
-              target = 0;
-            }
-            if (target > this.effectiveDuration()) {
-              target = this.effectiveDuration();
-            }
-            this.seekHint = `${Fmt.duration(target)} / ${Fmt.duration(this.effectiveDuration())}`;
-          })
-          .onActionEnd((event: GestureEvent) => {
-            this.dragging = false;
-            if (this.effectiveDuration() > 0) {
-              const ratio: number = event.offsetX / 360;
-              const target: number = this.dragValue + ratio * this.effectiveDuration();
-              this.controllerSeekTo(target);
-            }
-            this.seekHint = '';
-            this.scheduleHide();
-          })
+        GestureGroup(GestureMode.Exclusive,
+          PanGesture({ direction: PanDirection.Horizontal })
+            .onActionStart(() => {
+              this.dragging = true;
+              this.dragValue = this.videoState.positionMs;
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              if (this.effectiveDuration() <= 0) {
+                return;
+              }
+              const target: number = this.clampPosition(
+                this.dragValue + event.offsetX * GESTURE_SEEK_MS_PER_VP);
+              this.seekHint = `${Fmt.duration(target)} / ${Fmt.duration(this.effectiveDuration())}`;
+            })
+            .onActionEnd((event: GestureEvent) => {
+              this.dragging = false;
+              if (this.effectiveDuration() > 0) {
+                const target: number = this.clampPosition(
+                  this.dragValue + event.offsetX * GESTURE_SEEK_MS_PER_VP);
+                this.controllerSeekTo(target);
+              }
+              this.seekHint = '';
+              this.scheduleHide();
+            }),
+          PanGesture({ direction: PanDirection.Vertical })
+            .onActionStart((event: GestureEvent) => {
+              this.beginVerticalGesture(event);
+            })
+            .onActionUpdate((event: GestureEvent) => {
+              this.updateVerticalGesture(event);
+            })
+            .onActionEnd(() => {
+              this.endVerticalGesture();
+            })
+        )
       )
     }
     .hideTitleBar(true)
@@ -921,21 +1178,20 @@ export struct VideoPlayerPage {
       .backgroundColor($r('app.color.player_scrim'))
       .onClick(() => this.stack.pop())
 
-      Column({ space: 2 }) {
-        Text(this.param.name)
-          .fontSize(15)
-          .fontColor(Color.White)
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(this.videoState.buffering ? '缓冲中…' : 'mpv')
-          .fontSize(11)
-          .fontColor(Color.White)
-      }
-      .alignItems(HorizontalAlign.Start)
-      .layoutWeight(1)
+      Text(this.param.name)
+        .fontSize(15)
+        .fontColor(Color.White)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
     }
       .width('100%')
-      .padding({ left: 12, right: 12, top: 12, bottom: 12 })
+      .padding({
+        left: 12,
+        right: 12,
+        top: (this.fullscreen && this.statusBarVisible ? this.statusBarInsetVp : 0) + 2,
+        bottom: 2
+      })
       .position({ x: 0, y: 0 })
   }
 
@@ -978,7 +1234,7 @@ export struct VideoPlayerPage {
           .height(TOOL_HEIGHT)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.player_scrim'))
+          .backgroundColor('#33FFFFFF')
           .onClick(() => this.seekBy(-SEEK_STEP_MS))
           .accessibilityText('快退 10 秒')
 
@@ -1002,7 +1258,7 @@ export struct VideoPlayerPage {
           .height(TOOL_HEIGHT)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.player_scrim'))
+          .backgroundColor('#33FFFFFF')
           .onClick(() => this.seekBy(SEEK_STEP_MS))
           .accessibilityText('快进 10 秒')
 
@@ -1013,7 +1269,7 @@ export struct VideoPlayerPage {
           .height(TOOL_HEIGHT)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.player_scrim'))
+          .backgroundColor('#33FFFFFF')
           .bindMenu(this.speedMenu(), {
             onAppear: () => this.clearHideTimer(),
             onDisappear: () => this.scheduleHide()
@@ -1026,7 +1282,7 @@ export struct VideoPlayerPage {
           .height(TOOL_HEIGHT)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.player_scrim'))
+          .backgroundColor('#33FFFFFF')
           .bindMenu(this.audioMenu(), {
             onAppear: () => this.clearHideTimer(),
             onDisappear: () => this.scheduleHide()
@@ -1039,7 +1295,7 @@ export struct VideoPlayerPage {
           .height(TOOL_HEIGHT)
           .fontSize(13)
           .fontColor(Color.White)
-          .backgroundColor($r('app.color.player_scrim'))
+          .backgroundColor('#33FFFFFF')
           .bindMenu(this.subtitleMenu(), {
             onAppear: () => this.clearHideTimer(),
             onDisappear: () => this.scheduleHide()
@@ -1048,9 +1304,20 @@ export struct VideoPlayerPage {
       .width('100%')
       .justifyContent(FlexAlign.SpaceEvenly)
     }
-    .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 12 })
-    .backgroundColor($r('app.color.player_scrim'))
+    .width('96%')
+    .padding({ left: 16, right: 16, top: 10, bottom: 12 })
+    // 液态玻璃：背景实时模糊 + 轻微增亮/饱和 + 半透明白色玻璃底
+    .backgroundEffect({
+      radius: 32,
+      saturation: 1.35,
+      brightness: 1.08,
+      color: '#26FFFFFF',
+      adaptiveColor: AdaptiveColor.AVERAGE
+    })
+    .borderRadius(22)
+    .border({ width: 1, color: '#33FFFFFF' })
+    .shadow({ radius: 22, color: '#59000000', offsetX: 0, offsetY: 6 })
+    .margin({ bottom: Math.max(12, this.bottomInsetVp) })
   }
 
   @Builder

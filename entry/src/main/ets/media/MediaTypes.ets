@@ -94,6 +94,11 @@ export interface AudioState {
   title: string;
   artist: string;
   album: string;
+  albumArtist: string;
+  composer: string;
+  genre: string;
+  date: string;
+  comment: string;
   playing: boolean;
   durationMs: number;
   positionMs: number;
@@ -138,6 +143,11 @@ export class MediaDefaults {
       title: '',
       artist: '',
       album: '',
+      albumArtist: '',
+      composer: '',
+      genre: '',
+      date: '',
+      comment: '',
       playing: false,
       durationMs: 0,
       positionMs: 0,
@@ -158,5 +168,32 @@ export class PlaybackSpeeds {
 
   static label(speed: number): string {
     return `${speed}x`;
+  }
+}
+
+/** 音频播放模式：列表循环 / 单曲循环 / 随机播放 */
+export class AudioPlayMode {
+  static readonly LIST: string = 'list';
+  static readonly SINGLE: string = 'single';
+  static readonly SHUFFLE: string = 'shuffle';
+
+  static next(mode: string): string {
+    if (mode === AudioPlayMode.LIST) {
+      return AudioPlayMode.SINGLE;
+    }
+    if (mode === AudioPlayMode.SINGLE) {
+      return AudioPlayMode.SHUFFLE;
+    }
+    return AudioPlayMode.LIST;
+  }
+
+  static label(mode: string): string {
+    if (mode === AudioPlayMode.SINGLE) {
+      return '单曲循环';
+    }
+    if (mode === AudioPlayMode.SHUFFLE) {
+      return '随机播放';
+    }
+    return '列表循环';
   }
 }

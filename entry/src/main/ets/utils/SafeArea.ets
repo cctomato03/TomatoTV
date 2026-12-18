@@ -2,6 +2,8 @@ import { window } from '@kit.ArkUI';
 
 const KEY_TOP: string = 'safeAreaTop';
 const KEY_BOTTOM: string = 'safeAreaBottom';
+/** 视频全屏播放期间置为 true：Navigation 不再应用安全区 padding，避免状态栏显隐导致画面重排 */
+const KEY_VIDEO_FULLSCREEN: string = 'videoFullscreenActive';
 
 /**
  * 全局沉浸式布局下的安全区（状态栏/导航条）避让高度。
@@ -15,6 +17,17 @@ const KEY_BOTTOM: string = 'safeAreaBottom';
 export class SafeArea {
   static readonly KEY_TOP: string = KEY_TOP;
   static readonly KEY_BOTTOM: string = KEY_BOTTOM;
+  static readonly KEY_VIDEO_FULLSCREEN: string = KEY_VIDEO_FULLSCREEN;
+
+  /** 进入全屏播放：暂停 Navigation 的安全区 padding，画面铺满窗口 */
+  static enterVideoFullscreen(): void {
+    AppStorage.setOrCreate<boolean>(KEY_VIDEO_FULLSCREEN, true);
+  }
+
+  /** 退出全屏播放：恢复 Navigation 的安全区 padding */
+  static exitVideoFullscreen(): void {
+    AppStorage.setOrCreate<boolean>(KEY_VIDEO_FULLSCREEN, false);
+  }
 
   static topPx(): number {
     const value: number | undefined = AppStorage.get<number>(KEY_TOP);

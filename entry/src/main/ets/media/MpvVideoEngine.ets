@@ -403,6 +403,27 @@ export class MpvVideoEngine {
     }
   }
 
+  /** 音量（0-100），用于右半屏上下滑手势 */
+  volumePercent(): number {
+    const value: number = this.player.state.volume;
+    if (!Number.isFinite(value)) {
+      return 100;
+    }
+    return value < 0 ? 0 : (value > 100 ? 100 : value);
+  }
+
+  setVolumePercent(percent: number): void {
+    if (this.released) {
+      return;
+    }
+    let value: number = percent;
+    if (!Number.isFinite(value)) {
+      return;
+    }
+    value = value < 0 ? 0 : (value > 100 ? 100 : value);
+    this.player.setVolume(value);
+  }
+
   setSpeed(speed: number): void {
     this.speed = speed;
     this.state.speed = speed;

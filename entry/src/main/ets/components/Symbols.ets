@@ -123,6 +123,21 @@ export class Symbols {
     return $r('sys.symbol.video_speed');
   }
 
+  /** 列表循环 */
+  static repeat(): Resource {
+    return $r('sys.symbol.repeat');
+  }
+
+  /** 单曲循环 */
+  static repeatOne(): Resource {
+    return $r('sys.symbol.repeat_1');
+  }
+
+  /** 随机播放 */
+  static shuffle(): Resource {
+    return $r('sys.symbol.shuffle');
+  }
+
   static forKind(kind: PreviewKind): Resource {
     switch (kind) {
       case PreviewKind.IMAGE:

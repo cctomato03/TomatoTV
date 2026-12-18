@@ -291,6 +291,115 @@ export class SubtitleManager {
     return await this.loadEmbeddedPgs(id, token, fromMs);
   }
 
+  /**
+   * 后台预加载外挂字幕：先把新字幕完整读入内存/解析完成，成功后再切换当前字幕，
+   * 加载期间旧的文本/图形字幕继续显示，视频播放完全不受影响。
+   * 只有外挂字幕走这里（内嵌字幕由 mpv 直接切换）。
+   */
+  async prepareExternal(id: number): Promise<string> {
+    this.loadToken++;
+    const token: number = this.loadToken;
+    // 不调用 cancelExtraction：外挂字幕加载不涉及 native 扫描，
+    // 避免切换字幕时去打断任何正在进行的后台字幕任务而影响播放。
+    if (!SubtitleIds.isExternal(id)) {
+      return SubtitleLoadResult.FAILED;
+    }
+    const candidate: SubtitleCandidate | null = this.findCandidate(id);
+    if (candidate === null) {
+      return SubtitleLoadResult.FAILED;
+    }
+    if (candidate.kind === SubtitleKind.BITMAP) {
+      return await this.prepareExternalBitmap(candidate, token);
+    }
+    const localPath: string = await this.materialize(candidate);
+    if (localPath.length === 0) {
+      return SubtitleLoadResult.FAILED;
+    }
+    let file: fs.File | null = null;
+    try {
+      file = fs.openSync(localPath, fs.OpenMode.READ_ONLY);
+      const stat: fs.Stat = fs.statSync(localPath);
+      const size: number = stat.size > MAX_TEXT_BYTES ? MAX_TEXT_BYTES : stat.size;
+      if (size <= 0) {
+        return SubtitleLoadResult.FAILED;
+      }
+      const buffer: ArrayBuffer = new ArrayBuffer(size);
+      const read: number = fs.readSync(file.fd, buffer);
+      const actual: ArrayBuffer = read > 0 && read < size ? buffer.slice(0, read) : buffer;
+      const content: string = TextDecoderUtil.decode(actual);
+      const cues: SubtitleCue[] = SubtitleParser.parse(content, candidate.extension);
+      if (token !== this.loadToken || this.disposed) {
+        return SubtitleLoadResult.FAILED;
+      }
+      if (cues.length === 0) {
+        return SubtitleLoadResult.FAILED;
+      }
+      this.commitText(id, cues);
+      Logger.info('SubtitleManager', `外挂字幕后台就绪 ${candidate.entry.name} ${cues.length} 条`);
+      return SubtitleLoadResult.OK;
+    } catch (err) {
+      Logger.warn('SubtitleManager', `后台读取外挂字幕失败 ${candidate.entry.name}`);
+      return SubtitleLoadResult.FAILED;
+    } finally {
+      if (file !== null) {
+        try {
+          fs.closeSync(file);
+        } catch (err) {
+          Logger.debug('SubtitleManager', '关闭字幕文件失败');
+        }
+      }
+    }
+  }
+
+  private async prepareExternalBitmap(candidate: SubtitleCandidate, token: number): Promise<string> {
+    const localPath: string = await this.materialize(candidate);
+    if (localPath.length === 0 || token !== this.loadToken || this.disposed) {
+      return SubtitleLoadResult.FAILED;
+    }
+    let fd: number = -1;
+    try {
+      const file: fs.File = fs.openSync(localPath, fs.OpenMode.READ_ONLY);
+      fd = file.fd;
+    } catch (err) {
+      Logger.warn('SubtitleManager', `打开 PGS 文件失败 ${localPath}`);
+      return SubtitleLoadResult.FAILED;
+    }
+    const sup: SupSubtitle | null = await SupSubtitle.open(fd, this.canvasWidth, this.canvasHeight);
+    if (token !== this.loadToken || this.disposed) {
+      if (sup !== null) {
+        sup.release();
+      }
+      return SubtitleLoadResult.FAILED;
+    }
+    if (sup === null) {
+      Logger.warn('SubtitleManager', 'PGS 字幕解析失败');
+      return SubtitleLoadResult.FAILED;
+    }
+    this.commitBitmap(candidate.id, sup);
+    Logger.info('SubtitleManager', `PGS 字幕后台就绪 ${localPath}`);
+    return SubtitleLoadResult.OK;
+  }
+
+  /** 切换到文本字幕（提交后才影响页面正在显示的字幕） */
+  private commitText(id: number, cues: SubtitleCue[]): void {
+    if (this.sup !== null) {
+      this.sup.release();
+      this.sup = null;
+    }
+    this.cues = cues;
+    this.activeId = id;
+  }
+
+  /** 切换到图形字幕（提交后才影响页面正在显示的字幕） */
+  private commitBitmap(id: number, sup: SupSubtitle): void {
+    if (this.sup !== null && this.sup !== sup) {
+      this.sup.release();
+    }
+    this.cues = [];
+    this.sup = sup;
+    this.activeId = id;
+  }
+
   private findEmbedded(id: number): SubtitleTrackInfo | null {
     for (const track of this.embedded) {
       if (track.id === id) {
@@ -997,7 +1106,8 @@ export class SubtitleManager {
     }
   }
 
-  private releaseLoads(): void {
+  /** 只取消在跑的后台任务，保留当前正在显示的字幕（后台预加载时使用） */
+  private cancelPendingJobs(): void {
     // 先让 native 停掉所有在跑的扫描：旧任务不退出会占满 libuv 线程池，
     // 新任务的 avformat_open_input 排队永远轮不到，表现就是"字幕准备中"卡死
     try {
@@ -1013,6 +1123,10 @@ export class SubtitleManager {
       this.removeFile(job.partPath);
       this.settleJob(job, SubtitleLoadResult.FAILED);
     }
+  }
+
+  private releaseLoads(): void {
+    this.cancelPendingJobs();
     this.cues = [];
     if (this.sup !== null) {
       this.sup.release();
