@@ -1,11 +1,13 @@
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, uiMaterial } from '@kit.ArkUI';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { AppContainer } from '../../app/AppContainer';
 import { FileSource, SourceType } from '../../model/FileSource';
+import { PreviewKind } from '../../model/FileKinds';
+import { PlayHistoryRecord, PlayHistoryScope, PlayHistoryStore } from '../../data/store/PlayHistoryStore';
 import { Breakpoint, Layout } from '../../utils/Breakpoint';
 import { BusKeys, EventBus } from '../../utils/EventBus';
-import { BrowseParam, Routes, SourceEditParam } from '../../navigation/AppNav';
+import { BrowseParam, MediaParam, Routes, SourceEditParam } from '../../navigation/AppNav';
 import { SourceCard } from '../../components/SourceCard';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
@@ -20,7 +22,10 @@ export struct HomePage {
   @State tvMode: boolean = false;
   /** 添加按钮位置：false 右侧，true 左侧（跟随智感握姿自动切换） */
   @State fabLeft: boolean = false;
+  @State historyVisible: boolean = false;
+  @State historyRecords: PlayHistoryRecord[] = [];
   private container: AppContainer = AppContainer.get();
+  private historyStore: PlayHistoryStore = new PlayHistoryStore();
   private onSourcesChanged: () => void = () => {
     this.reload();
   };
@@ -35,6 +40,10 @@ export struct HomePage {
   aboutToAppear(): void {
     WindowTheme.light();
     this.reload();
+    const context: common.UIAbilityContext | null = this.container.context();
+    if (context !== null) {
+      this.historyStore.init(context);
+    }
     EventBus.on(BusKeys.SOURCES_CHANGED, this.onSourcesChanged);
     this.startHandTracking();
   }
@@ -98,6 +107,43 @@ export struct HomePage {
   private addSource(): void {
     const param: SourceEditParam = { sourceId: '', initialType: SourceType.WEBDAV, isNew: true };
     this.stack.pushPathByName(Routes.SOURCE_EDIT, param);
+  }
+
+  private openHistory(): void {
+    this.historyRecords = this.historyStore.list(PlayHistoryScope.STORAGE);
+    this.historyVisible = true;
+  }
+
+  private playHistory(record: PlayHistoryRecord): void {
+    const param: MediaParam = {
+      sourceId: record.sourceId,
+      path: record.path,
+      name: record.title,
+      kind: PreviewKind.VIDEO,
+      size: 0
+    };
+    this.historyVisible = false;
+    this.stack.pushPathByName(Routes.VIDEO, param);
+  }
+
+  private deleteHistory(record: PlayHistoryRecord): void {
+    this.historyStore.remove(PlayHistoryScope.STORAGE, record.key);
+    this.historyRecords = this.historyStore.list(PlayHistoryScope.STORAGE);
+  }
+
+  private clearHistory(): void {
+    this.historyStore.clear(PlayHistoryScope.STORAGE);
+    this.historyRecords = [];
+  }
+
+  private static timeLabel(timestamp: number): string {
+    const date: Date = new Date(timestamp);
+    const month: string = date.getMonth() + 1 < 10 ? `0${date.getMonth() + 1}` :
+      `${date.getMonth() + 1}`;
+    const day: string = date.getDate() < 10 ? `0${date.getDate()}` : `${date.getDate()}`;
+    const hour: string = date.getHours() < 10 ? `0${date.getHours()}` : `${date.getHours()}`;
+    const minute: string = date.getMinutes() < 10 ? `0${date.getMinutes()}` : `${date.getMinutes()}`;
+    return `${month}-${day} ${hour}:${minute}`;
   }
 
   private confirmDelete(source: FileSource): void {
@@ -172,6 +218,17 @@ export struct HomePage {
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
           Blank()
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.history())
+              .fontSize(20)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .focusable(true)
+          .onClick(() => this.openHistory())
+          .accessibilityText('存储库播放记录')
         }
         .width('100%')
         .padding({ left: 16, right: 16, top: 12, bottom: 12 })
@@ -232,6 +289,99 @@ export struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
+    .bindSheet(this.historyVisible, this.historySheet(), {
+      height: 520,
+      dragBar: true,
+      showClose: false,
+      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      onDisappear: () => {
+        this.historyVisible = false;
+      }
+    })
+  }
+
+  @Builder
+  historySheet() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('播放记录')
+          .fontSize(18)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        if (this.historyRecords.length > 0) {
+          Button('清空')
+            .height(32)
+            .fontSize(13)
+            .backgroundColor($r('app.color.surface_card'))
+            .fontColor($r('app.color.brand'))
+            .onClick(() => this.clearHistory())
+        }
+      }
+      .width('100%')
+
+      if (this.historyRecords.length === 0) {
+        Column({ space: 8 }) {
+          SymbolGlyph(Symbols.history())
+            .fontSize(36)
+            .fontColor([$r('app.color.text_tertiary')])
+          Text('暂无播放记录')
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.historyRecords, (record: PlayHistoryRecord) => {
+            ListItem() {
+              Row({ space: 8 }) {
+                Column({ space: 3 }) {
+                  Text(record.title)
+                    .fontSize(14)
+                    .fontColor($r('app.color.text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(`${HomePage.timeLabel(record.playedAt)} · ${record.path}`)
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_secondary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => this.playHistory(record))
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph(Symbols.trash())
+                    .fontSize(18)
+                    .fontColor([$r('app.color.text_secondary')])
+                }
+                .width(36)
+                .height(36)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => this.deleteHistory(record))
+                .accessibilityText('删除记录')
+              }
+              .width('100%')
+              .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius($r('app.float.radius_small'))
+            }
+          }, (record: PlayHistoryRecord) => record.key)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding(16)
+    .alignItems(HorizontalAlign.Start)
   }
 
 }

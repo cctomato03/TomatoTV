@@ -3,7 +3,10 @@ import { AppContainer } from '../../app/AppContainer';
 import { AudioPlayMode } from '../../media/MediaTypes';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { Symbols } from '../../components/Symbols';
-import { CachePage } from '../cache/CachePage';
+import { SourceCacheStat } from '../../data/cache/RemoteCache';
+import { Fmt } from '../../utils/Format';
+import { ImageMemoryCache } from '../../utils/ImageMemoryCache';
+import { ThumbnailService } from '../../utils/ThumbnailService';
 import { WindowTheme } from '../../utils/WindowTheme';
 
 const APP_VERSION: string = '1.0.0';
@@ -18,27 +21,33 @@ interface SettingRowItem {
 @Component
 export struct SettingsPage {
   @State forceTvLayout: boolean = false;
-  @State cacheLimitMb: number = 512;
   @State epgUrl: string = '';
   @State iptvUrl: string = '';
   @State videoAutoPlayNext: boolean = true;
   @State playMode: string = AudioPlayMode.LIST;
   @State defaultTab: string = 'library';
+  @State storageHistoryLimit: number = 50;
+  @State iptvHistoryLimit: number = 50;
   /** none / iptv / epg */
   @State sheetMode: string = 'none';
   @State draftUrl: string = '';
+  @State cacheFileCount: number = 0;
+  @State cacheTotalBytes: number = 0;
+  @State cacheSources: SourceCacheStat[] = [];
   private container: AppContainer = AppContainer.get();
 
   aboutToAppear(): void {
     WindowTheme.light();
     const settings = this.container.settings();
     this.forceTvLayout = settings.forceTvLayout;
-    this.cacheLimitMb = settings.cacheLimitMb;
     this.epgUrl = settings.epgUrl;
     this.iptvUrl = settings.iptvUrl;
     this.videoAutoPlayNext = settings.videoAutoPlayNext;
     this.playMode = settings.playMode;
     this.defaultTab = settings.defaultTab;
+    this.storageHistoryLimit = settings.storageHistoryLimit;
+    this.iptvHistoryLimit = settings.iptvHistoryLimit;
+    this.refreshCache();
   }
 
   private openSheet(mode: string): void {
@@ -71,6 +80,51 @@ export struct SettingsPage {
     }
     EventBus.emit(BusKeys.SETTINGS_CHANGED);
     this.sheetMode = 'none';
+  }
+
+  private openCache(): void {
+    this.refreshCache();
+    this.sheetMode = 'cache';
+  }
+
+  private refreshCache(): void {
+    const cache = this.container.cache;
+    if (cache === null) {
+      this.cacheFileCount = 0;
+      this.cacheTotalBytes = 0;
+      this.cacheSources = [];
+      return;
+    }
+    const stats = cache.stats();
+    this.cacheFileCount = stats.fileCount;
+    this.cacheTotalBytes = stats.totalBytes;
+    this.cacheSources = cache.statsBySource();
+  }
+
+  private sourceName(sourceId: string): string {
+    const sources = this.container.sources();
+    for (const source of sources) {
+      if (source.id === sourceId) {
+        return source.name;
+      }
+    }
+    return '已删除的存储';
+  }
+
+  private clearSourceCache(sourceId: string): void {
+    this.container.cache?.clearSource(sourceId);
+    this.refreshCache();
+    EventBus.emit(BusKeys.CACHE_CHANGED);
+    promptAction.showToast({ message: '已清理该存储的缓存' });
+  }
+
+  private clearAllCache(): void {
+    this.container.cache?.clearAll();
+    ImageMemoryCache.get().clearAll();
+    ThumbnailService.get().clear();
+    this.refreshCache();
+    EventBus.emit(BusKeys.CACHE_CHANGED);
+    promptAction.showToast({ message: '缓存已清理' });
   }
 
   private playModeIndex(): number {
@@ -160,6 +214,68 @@ export struct SettingsPage {
         .backgroundColor($r('app.color.surface_card'))
         .borderRadius($r('app.float.radius_card'))
 
+        this.section('历史记录')
+        Column() {
+          Column({ space: 6 }) {
+            Row() {
+              Text('存储库播放记录上限')
+                .fontSize(15)
+                .fontColor($r('app.color.text_primary'))
+                .layoutWeight(1)
+              Text(this.storageHistoryLimit === 0 ? '不记录' : `${this.storageHistoryLimit} 条`)
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+            }
+            .width('100%')
+            Slider({ value: this.storageHistoryLimit, min: 0, max: 300, step: 10 })
+              .width('100%')
+              .selectedColor($r('app.color.brand'))
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.storageHistoryLimit = Math.round(value);
+                if (mode === SliderChangeMode.End) {
+                  this.container.settingsStore.setStorageHistoryLimit(value);
+                }
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 8 })
+
+          this.divider()
+
+          Column({ space: 6 }) {
+            Row() {
+              Text('IPTV 播放记录上限')
+                .fontSize(15)
+                .fontColor($r('app.color.text_primary'))
+                .layoutWeight(1)
+              Text(this.iptvHistoryLimit === 0 ? '不记录' : `${this.iptvHistoryLimit} 条`)
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+            }
+            .width('100%')
+            Slider({ value: this.iptvHistoryLimit, min: 0, max: 300, step: 10 })
+              .width('100%')
+              .selectedColor($r('app.color.brand'))
+              .onChange((value: number, mode: SliderChangeMode) => {
+                this.iptvHistoryLimit = Math.round(value);
+                if (mode === SliderChangeMode.End) {
+                  this.container.settingsStore.setIptvHistoryLimit(value);
+                }
+              })
+          }
+          .width('100%')
+          .padding({ left: 16, right: 16, top: 14, bottom: 8 })
+
+          Text('设置为 0 时不记录；调整后仅影响之后新增的记录。')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .padding({ left: 16, right: 16, bottom: 14 })
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
+
         this.section('界面')
         Column() {
           Row({ space: 12 }) {
@@ -236,36 +352,12 @@ export struct SettingsPage {
         .borderRadius($r('app.float.radius_card'))
 
         this.section('存储')
-        CachePage()
-
-        Column({ space: 4 }) {
-          Row({ space: 12 }) {
-            Column({ space: 2 }) {
-              Text(`缓存上限 ${this.cacheLimitMb} MB`)
-                .fontSize(15)
-                .fontColor($r('app.color.text_primary'))
-              Text('超出后按最近使用时间自动清理')
-                .fontSize(12)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-          }
-          .width('100%')
-          .padding({ left: 16, right: 16, top: 14, bottom: 4 })
-
-          Slider({ value: this.cacheLimitMb, min: 64, max: 4096, step: 64 })
-            .width('100%')
-            .selectedColor($r('app.color.brand'))
-            .onChange((value: number, mode: SliderChangeMode) => {
-              this.cacheLimitMb = Math.round(value);
-              if (mode === SliderChangeMode.End) {
-                this.container.settingsStore.setCacheLimitMb(value);
-                this.container.cache?.pruneToLimit(value);
-                promptAction.showToast({ message: `缓存上限已设为 ${Math.round(value)} MB` });
-              }
-            })
-            .padding({ left: 16, right: 16, bottom: 10 })
+        Column() {
+          this.settingRow({
+            title: '缓存',
+            value: `${this.cacheFileCount} 个文件 · ${Fmt.size(this.cacheTotalBytes)}`,
+            onTap: () => this.openCache()
+          })
         }
         .width('100%')
         .backgroundColor($r('app.color.surface_card'))
@@ -301,8 +393,8 @@ export struct SettingsPage {
     .height('100%')
     .align(Alignment.Top)
     .backgroundColor($r('app.color.surface'))
-    .bindSheet(this.sheetMode !== 'none', this.urlSheet(), {
-      height: 360,
+    .bindSheet(this.sheetMode !== 'none', this.settingSheet(), {
+      height: this.sheetMode === 'cache' ? 560 : 360,
       dragBar: true,
       showClose: false,
       systemMaterial: new uiMaterial.ImmersiveMaterial(),
@@ -355,6 +447,103 @@ export struct SettingsPage {
     .padding(16)
     .focusable(true)
     .onClick($$.onTap)
+  }
+
+  @Builder
+  settingSheet() {
+    if (this.sheetMode === 'cache') {
+      this.cacheSheet()
+    } else {
+      this.urlSheet()
+    }
+  }
+
+  @Builder
+  cacheSheet() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('缓存管理')
+          .fontSize(18)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        if (this.cacheSources.length > 0) {
+          Button('清空全部')
+            .height(32)
+            .fontSize(13)
+            .backgroundColor($r('app.color.surface_card'))
+            .fontColor($r('app.color.brand'))
+            .onClick(() => this.clearAllCache())
+        }
+      }
+      .width('100%')
+
+      Text(`${this.cacheFileCount} 个文件 · 共 ${Fmt.size(this.cacheTotalBytes)}`)
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+
+      if (this.cacheSources.length === 0) {
+        Column({ space: 8 }) {
+          SymbolGlyph(Symbols.trash())
+            .fontSize(36)
+            .fontColor([$r('app.color.text_tertiary')])
+          Text('暂无缓存')
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.cacheSources, (stat: SourceCacheStat) => {
+            ListItem() {
+              Row({ space: 8 }) {
+                Column({ space: 3 }) {
+                  Text(this.sourceName(stat.sourceId))
+                    .fontSize(14)
+                    .fontColor($r('app.color.text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(`${stat.fileCount} 个文件 · ${Fmt.size(stat.totalBytes)}`)
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_secondary'))
+                    .width('100%')
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+
+                Button('清理')
+                  .type(ButtonType.Capsule)
+                  .height(32)
+                  .fontSize(12)
+                  .backgroundColor($r('app.color.surface_card'))
+                  .fontColor($r('app.color.brand'))
+                  .onClick(() => this.clearSourceCache(stat.sourceId))
+              }
+              .width('100%')
+              .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius($r('app.float.radius_small'))
+            }
+          }, (stat: SourceCacheStat) => stat.sourceId)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+      }
+
+      Text('缓存只写入应用私有目录，清理后远程文件会在下次打开时重新加载。')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .padding(16)
+    .alignItems(HorizontalAlign.Start)
   }
 
   @Builder

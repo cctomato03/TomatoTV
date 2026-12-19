@@ -93,6 +93,16 @@ export class SettingsStore {
     this.persist();
   }
 
+  setStorageHistoryLimit(limit: number): void {
+    this.current.storageHistoryLimit = SettingsValidation.validHistoryLimit(limit);
+    this.persist();
+  }
+
+  setIptvHistoryLimit(limit: number): void {
+    this.current.iptvHistoryLimit = SettingsValidation.validHistoryLimit(limit);
+    this.persist();
+  }
+
   private persist(): void {
     if (this.prefs === null) {
       return;

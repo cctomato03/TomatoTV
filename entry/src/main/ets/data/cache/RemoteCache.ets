@@ -18,6 +18,12 @@ export interface CacheStats {
   totalBytes: number;
 }
 
+export interface SourceCacheStat {
+  sourceId: string;
+  fileCount: number;
+  totalBytes: number;
+}
+
 interface IndexRecord {
   key: string;
   sourceId: string;
@@ -208,6 +214,49 @@ export class RemoteCache {
       }
     }
     return { fileCount: count, totalBytes: bytes };
+  }
+
+  /** 按来源统计缓存占用 */
+  statsBySource(): SourceCacheStat[] {
+    const groups: Map<string, SourceCacheStat> = new Map<string, SourceCacheStat>();
+    for (const item of this.index) {
+      const size: number = this.sizeOf(item.sourceId, item.key);
+      if (size <= 0) {
+        continue;
+      }
+      const existing: SourceCacheStat | undefined = groups.get(item.sourceId);
+      if (existing === undefined) {
+        groups.set(item.sourceId, { sourceId: item.sourceId, fileCount: 1, totalBytes: size });
+      } else {
+        existing.fileCount += 1;
+        existing.totalBytes += size;
+      }
+    }
+    const result: SourceCacheStat[] = [];
+    groups.forEach((value: SourceCacheStat) => {
+      result.push(value);
+    });
+    result.sort((a: SourceCacheStat, b: SourceCacheStat): number => b.totalBytes - a.totalBytes);
+    return result;
+  }
+
+  /** 只清理某个来源的缓存 */
+  clearSource(sourceId: string): void {
+    const survivors: IndexRecord[] = [];
+    for (const item of this.index) {
+      if (item.sourceId === sourceId) {
+        this.removeEntry(item);
+      } else {
+        survivors.push(item);
+      }
+    }
+    this.index = survivors;
+    this.saveIndex();
+    try {
+      fs.rmdirSync(`${this.root}/${sourceId}`);
+    } catch (err) {
+      // 目录可能已不存在
+    }
   }
 
   private sizeOf(sourceId: string, key: string): number {

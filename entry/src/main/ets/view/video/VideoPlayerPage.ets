@@ -4,6 +4,7 @@ import { FileSource, SourceType, SourceUrl } from '../../model/FileSource';
 import { FileEntry } from '../../model/FileEntry';
 import { FileKinds, PreviewKind } from '../../model/FileKinds';
 import { PlayableMedia } from '../../data/fs/FileSystemClient';
+import { PlayHistoryRecord, PlayHistoryScope, PlayHistoryStore } from '../../data/store/PlayHistoryStore';
 import { MediaDefaults, PlaybackSpeeds, TrackOption, VideoState,
   SubtitleIds, SubtitleKind, SubtitleOrigin, SubtitleTrackInfo } from '../../media/MediaTypes';
 import { MpvVideoEngine } from '../../media/MpvVideoEngine';
@@ -92,6 +93,7 @@ export struct VideoPlayerPage {
   /** 字幕选择序号：慢加载（整文件抽 PGS）返回时凭它判断自己是否已被新选择取代 */
   private subtitleSelectSeq: number = 0;
   private container: AppContainer = AppContainer.get();
+  private historyStore: PlayHistoryStore = new PlayHistoryStore();
   private hideTimer: number = -1;
   private opened: boolean = false;
   private usedStream: boolean = false;
@@ -188,6 +190,10 @@ export struct VideoPlayerPage {
   aboutToAppear(): void {
     this.currentName = this.param.name;
     this.currentPath = this.param.path;
+    const historyContext = this.container.context();
+    if (historyContext !== null) {
+      this.historyStore.init(historyContext);
+    }
     SafeArea.enterPlayerImmersive();
     this.mpvEngine.onChange((state: VideoState) => {
       this.applyState(state);
@@ -666,6 +672,7 @@ export struct VideoPlayerPage {
       this.videoIndex = target;
       this.currentName = entry.name;
       this.currentPath = entry.path;
+      this.recordStorageHistory(entry);
       this.pcrDurationMs = 0;
       this.pcrProbeAttempts = 0;
       this.clearPcrProbeTimer();
@@ -713,6 +720,24 @@ export struct VideoPlayerPage {
     } finally {
       this.switchingVideo = false;
     }
+  }
+
+  /** 存储库视频播放记录（上限为 0 时不记录） */
+  private recordStorageHistory(entry: FileEntry): void {
+    const limit: number = this.container.settings().storageHistoryLimit;
+    if (limit <= 0 || this.param.sourceId.length === 0) {
+      return;
+    }
+    const record: PlayHistoryRecord = {
+      key: `${this.param.sourceId}|${entry.path}`,
+      title: entry.name,
+      path: entry.path,
+      sourceId: this.param.sourceId,
+      streamUrl: '',
+      hideToolbar: false,
+      playedAt: Date.now()
+    };
+    this.historyStore.add(PlayHistoryScope.STORAGE, record, limit);
   }
 
   /** 从播放列表菜单手动选择 */

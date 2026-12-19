@@ -1,8 +1,9 @@
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, uiMaterial } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
 import { AppContainer } from '../../app/AppContainer';
 import { IptvChannel, IptvStore } from '../../data/store/IptvStore';
+import { PlayHistoryRecord, PlayHistoryScope, PlayHistoryStore } from '../../data/store/PlayHistoryStore';
 import { EpgIndex, EpgRepository } from '../../media/EpgRepository';
 import { Breakpoint, Layout } from '../../utils/Breakpoint';
 import { BusKeys, EventBus } from '../../utils/EventBus';
@@ -38,9 +39,12 @@ export struct IptvPage {
   @State expandedGroups: string[] = [];
   /** 大屏左侧选中的分类 */
   @State selectedGroup: string = '';
+  @State historyVisible: boolean = false;
+  @State historyRecords: PlayHistoryRecord[] = [];
 
   private container: AppContainer = AppContainer.get();
   private store: IptvStore = new IptvStore();
+  private historyStore: PlayHistoryStore = new PlayHistoryStore();
   private loadedUrl: string = '';
   private onSettingsChanged: () => void = () => {
     this.loadEpg();
@@ -52,6 +56,7 @@ export struct IptvPage {
     const context = this.container.context();
     if (context !== null) {
       this.store.init(context);
+      this.historyStore.init(context);
     }
     this.channels = this.store.list();
     this.syncExpandedGroups();
@@ -281,6 +286,19 @@ export struct IptvPage {
   }
 
   private openChannel(channel: IptvChannel): void {
+    const limit: number = this.container.settings().iptvHistoryLimit;
+    if (limit > 0) {
+      const record: PlayHistoryRecord = {
+        key: `iptv|${channel.url}`,
+        title: channel.name,
+        path: channel.url,
+        sourceId: '',
+        streamUrl: channel.url,
+        hideToolbar: true,
+        playedAt: Date.now()
+      };
+      this.historyStore.add(PlayHistoryScope.IPTV, record, limit);
+    }
     const param: MediaParam = {
       sourceId: '',
       path: channel.url,
@@ -291,6 +309,45 @@ export struct IptvPage {
       hideToolbar: true
     };
     this.stack.pushPathByName(Routes.VIDEO, param);
+  }
+
+  private openHistory(): void {
+    this.historyRecords = this.historyStore.list(PlayHistoryScope.IPTV);
+    this.historyVisible = true;
+  }
+
+  private playHistory(record: PlayHistoryRecord): void {
+    const param: MediaParam = {
+      sourceId: '',
+      path: record.path,
+      name: record.title,
+      kind: PreviewKind.VIDEO,
+      size: 0,
+      streamUrl: record.streamUrl,
+      hideToolbar: true
+    };
+    this.historyVisible = false;
+    this.stack.pushPathByName(Routes.VIDEO, param);
+  }
+
+  private deleteHistory(record: PlayHistoryRecord): void {
+    this.historyStore.remove(PlayHistoryScope.IPTV, record.key);
+    this.historyRecords = this.historyStore.list(PlayHistoryScope.IPTV);
+  }
+
+  private clearHistory(): void {
+    this.historyStore.clear(PlayHistoryScope.IPTV);
+    this.historyRecords = [];
+  }
+
+  private static timeLabel(timestamp: number): string {
+    const date: Date = new Date(timestamp);
+    const month: string = date.getMonth() + 1 < 10 ? `0${date.getMonth() + 1}` :
+      `${date.getMonth() + 1}`;
+    const day: string = date.getDate() < 10 ? `0${date.getDate()}` : `${date.getDate()}`;
+    const hour: string = date.getHours() < 10 ? `0${date.getHours()}` : `${date.getHours()}`;
+    const minute: string = date.getMinutes() < 10 ? `0${date.getMinutes()}` : `${date.getMinutes()}`;
+    return `${month}-${day} ${hour}:${minute}`;
   }
 
   private columns(): number {
@@ -499,14 +556,24 @@ export struct IptvPage {
 
   build() {
     Column() {
-      Column({ space: 2 }) {
+      Row({ space: 8 }) {
         Text('IPTV')
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(Symbols.history())
+            .fontSize(20)
+            .fontColor([$r('app.color.text_primary')])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor($r('app.color.surface_card'))
+        .onClick(() => this.openHistory())
+        .accessibilityText('IPTV 播放记录')
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Start)
       .padding({ left: 16, right: 16, top: 16, bottom: 12 })
 
       if (this.loading) {
@@ -539,6 +606,99 @@ export struct IptvPage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
+    .bindSheet(this.historyVisible, this.historySheet(), {
+      height: 520,
+      dragBar: true,
+      showClose: false,
+      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      onDisappear: () => {
+        this.historyVisible = false;
+      }
+    })
+  }
+
+  @Builder
+  historySheet() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Text('IPTV 播放记录')
+          .fontSize(18)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+          .layoutWeight(1)
+        if (this.historyRecords.length > 0) {
+          Button('清空')
+            .height(32)
+            .fontSize(13)
+            .backgroundColor($r('app.color.surface_card'))
+            .fontColor($r('app.color.brand'))
+            .onClick(() => this.clearHistory())
+        }
+      }
+      .width('100%')
+
+      if (this.historyRecords.length === 0) {
+        Column({ space: 8 }) {
+          SymbolGlyph(Symbols.history())
+            .fontSize(36)
+            .fontColor([$r('app.color.text_tertiary')])
+          Text('暂无播放记录')
+            .fontSize(14)
+            .fontColor($r('app.color.text_secondary'))
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .justifyContent(FlexAlign.Center)
+      } else {
+        List({ space: 8 }) {
+          ForEach(this.historyRecords, (record: PlayHistoryRecord) => {
+            ListItem() {
+              Row({ space: 8 }) {
+                Column({ space: 3 }) {
+                  Text(record.title)
+                    .fontSize(14)
+                    .fontColor($r('app.color.text_primary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                  Text(`${IptvPage.timeLabel(record.playedAt)} · ${record.path}`)
+                    .fontSize(11)
+                    .fontColor($r('app.color.text_secondary'))
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+                .onClick(() => this.playHistory(record))
+
+                Button({ type: ButtonType.Circle }) {
+                  SymbolGlyph(Symbols.trash())
+                    .fontSize(18)
+                    .fontColor([$r('app.color.text_secondary')])
+                }
+                .width(36)
+                .height(36)
+                .backgroundColor(Color.Transparent)
+                .onClick(() => this.deleteHistory(record))
+                .accessibilityText('删除记录')
+              }
+              .width('100%')
+              .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius($r('app.float.radius_small'))
+            }
+          }, (record: PlayHistoryRecord) => record.key)
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .scrollBar(BarState.Auto)
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding(16)
+    .alignItems(HorizontalAlign.Start)
   }
 
 }

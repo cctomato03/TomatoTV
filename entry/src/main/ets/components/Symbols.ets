@@ -86,6 +86,11 @@ export class Symbols {
     return $r('sys.symbol.TV_tv');
   }
 
+  /** 播放历史 */
+  static history(): Resource {
+    return $r('sys.symbol.clock');
+  }
+
   static list(): Resource {
     return $r('sys.symbol.list_bullet');
   }

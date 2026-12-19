@@ -19,6 +19,10 @@ export interface AppSettings {
   videoAutoPlayNext: boolean;
   /** 启动时默认模块：library / stream / iptv */
   defaultTab: string;
+  /** 存储库视频播放记录上限，0 表示不记录 */
+  storageHistoryLimit: number;
+  /** IPTV 播放记录上限，0 表示不记录 */
+  iptvHistoryLimit: number;
 }
 
 export class SettingsDefaults {
@@ -33,7 +37,9 @@ export class SettingsDefaults {
       iptvUrl: '',
       addButtonLeft: false,
       videoAutoPlayNext: true,
-      defaultTab: 'library'
+      defaultTab: 'library',
+      storageHistoryLimit: 50,
+      iptvHistoryLimit: 50
     };
   }
 }
@@ -52,7 +58,17 @@ export class SettingsValidation {
     out.addButtonLeft = value.addButtonLeft === true;
     out.videoAutoPlayNext = value.videoAutoPlayNext !== false;
     out.defaultTab = SettingsValidation.validDefaultTab(value.defaultTab);
+    out.storageHistoryLimit = SettingsValidation.validHistoryLimit(value.storageHistoryLimit);
+    out.iptvHistoryLimit = SettingsValidation.validHistoryLimit(value.iptvHistoryLimit);
     return out;
+  }
+
+  static validHistoryLimit(limit: number): number {
+    const value: number = Number(limit);
+    if (!Number.isFinite(value) || value < 0) {
+      return 50;
+    }
+    return Math.min(300, Math.floor(value));
   }
 
   static validDefaultTab(tab: string): string {
