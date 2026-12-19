@@ -63,6 +63,11 @@ export class SettingsStore {
     this.persist();
   }
 
+  setPlayMode(mode: string): void {
+    this.current.playMode = SettingsValidation.validPlayMode(mode);
+    this.persist();
+  }
+
   private persist(): void {
     if (this.prefs === null) {
       return;

@@ -43,6 +43,9 @@ export class MpvVideoEngine {
   private state: VideoState = MediaDefaults.videoState('');
   private listener: MpvListener = () => {
   };
+  /** 自然播放到结尾（用于播放列表自动切换） */
+  private onEnd: () => void = () => {
+  };
   private positionTimer: number = -1;
   private loadTimer: number = -1;
   private noticeTimer: number = -1;
@@ -78,6 +81,10 @@ export class MpvVideoEngine {
 
   onChange(listener: MpvListener): void {
     this.listener = listener;
+  }
+
+  bindEnd(onEnd: () => void): void {
+    this.onEnd = onEnd;
   }
 
   isActive(): boolean {
@@ -121,6 +128,7 @@ export class MpvVideoEngine {
         this.state.buffering = false;
         this.state.positionMs = this.state.durationMs;
         this.emit();
+        this.onEnd();
       }
     });
     this.player.stream.videoParams.listen(() => {
@@ -147,9 +155,16 @@ export class MpvVideoEngine {
 
   open(source: PlayableMedia, title: string, startMs: number, initialSubtitleId: number,
     directUrl: string = '', httpHeaders: Map<string, string> | null = null): void {
-    if (this.opened || this.released || this.pendingSource !== null) {
+    if (this.released || this.pendingSource !== null) {
       return;
     }
+    // 支持播放列表切歌：同一个 mpv 实例直接 open 新文件
+    if (this.loadTimer !== -1) {
+      clearTimeout(this.loadTimer);
+      this.loadTimer = -1;
+    }
+    this.opened = false;
+    this.loaded = false;
     this.pendingSource = source;
     this.pendingStartMs = startMs > 0 ? startMs : 0;
     this.pendingDirectUrl = directUrl;

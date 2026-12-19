@@ -2,7 +2,7 @@ import { MediaParam, NavDefaults } from '../../navigation/AppNav';
 import { AppContainer } from '../../app/AppContainer';
 import { FileSource, SourceType, SourceUrl } from '../../model/FileSource';
 import { FileEntry } from '../../model/FileEntry';
-import { FileKinds } from '../../model/FileKinds';
+import { FileKinds, PreviewKind } from '../../model/FileKinds';
 import { PlayableMedia } from '../../data/fs/FileSystemClient';
 import { MediaDefaults, PlaybackSpeeds, TrackOption, VideoState,
   SubtitleIds, SubtitleKind, SubtitleOrigin, SubtitleTrackInfo } from '../../media/MediaTypes';
@@ -14,8 +14,9 @@ import { ClientByteReader } from '../../media/ClientByteReader';
 import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { KeyCode } from '@kit.InputKit';
+import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { window } from '@kit.ArkUI';
+import { uiMaterial, window } from '@kit.ArkUI';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
@@ -30,6 +31,18 @@ const GESTURE_VOLUME_SPAN_RATIO: number = 0.6;
 const TOOL_WIDTH: number = 78;
 const TOOL_HEIGHT: number = 38;
 
+/** 自定义弹出菜单的行（@Builder 单参数对象） */
+interface VideoToolMenuRow {
+  label: string;
+  selected: boolean;
+  enabled: boolean;
+  onTap: () => void;
+}
+
+interface VideoPopupStateEvent {
+  isVisible: boolean;
+}
+
 /** 视频播放页（规范 §7.10）：XComponent 全屏画面 + 手势 seek + 倍速/音轨/字幕 */
 @Component
 export struct VideoPlayerPage {
@@ -37,6 +50,8 @@ export struct VideoPlayerPage {
   param: MediaParam = NavDefaults.media();
 
   @State videoState: VideoState = MediaDefaults.videoState('');
+  /** 当前播放的文件名（播放列表切歌后更新） */
+  @State currentName: string = '';
   @State controlsVisible: boolean = true;
   @State dragging: boolean = false;
   @State dragValue: number = 0;
@@ -50,19 +65,16 @@ export struct VideoPlayerPage {
   /** 播放区域可用宽高（vp），由 onAreaChange 得到；用于按"完整显示"计算画面尺寸 */
   @State areaWidth: number = 0;
   @State areaHeight: number = 0;
-  /** 状态栏是否随工具栏显示 */
-  @State statusBarVisible: boolean = true;
   /** 缓冲提示：短暂缓冲（如切字幕）不闪加载圈，持续缓冲才显示 */
   @State showBufferingOverlay: boolean = false;
-  /** 当前方向下的状态栏高度（vp），工具栏显示时标题栏需要下移 */
+  /** 状态栏高度（vp）：标题栏顶部与状态栏底部对齐 */
   @State statusBarInsetVp: number = 0;
   /** 底部手势条避让高度（vp），避免工具栏按钮贴住系统横条 */
   @State bottomInsetVp: number = 0;
 
   private mpvEngine: MpvVideoEngine = new MpvVideoEngine();
   private playable: PlayableMedia | null = null;
-  private mpvStarted: boolean = false;
-  private surfaceReady: boolean = false;
+
   private mpvDirectUrl: string = '';
   private mpvHeaders: Map<string, string> | null = null;
   /** 统一字幕管理器：内嵌文本/内嵌 PGS/外挂文本/外挂 SUP 一套轨表与激活逻辑 */
@@ -100,6 +112,18 @@ export struct VideoPlayerPage {
   private bufferingTimer: number = -1;
   /** 切字幕后的缓冲宽限期：这段时间内的 buffering 不展示加载圈 */
   private subtitleSwitchGraceUntil: number = 0;
+  /** 同目录视频播放列表 */
+  private source: FileSource | null = null;
+  private videoEntries: FileEntry[] = [];
+  private videoIndex: number = 0;
+  private currentPath: string = '';
+  private switchingVideo: boolean = false;
+  /** 当前展开的自定义菜单：none / video / audio / subtitle / speed */
+  @State activeMenu: string = 'none';
+  private videoMenuScroller: Scroller = new Scroller();
+  private audioMenuScroller: Scroller = new Scroller();
+  private subtitleMenuScroller: Scroller = new Scroller();
+  private speedMenuScroller: Scroller = new Scroller();
 
   /** 系统时长不可用（常见于 BDAV .m2ts）时用 PCR 探测结果驱动进度条（规范 §9.3） */
   private effectiveDuration(): number {
@@ -110,14 +134,14 @@ export struct VideoPlayerPage {
     if (this.disposed) {
       return;
     }
-    const extension: string = FileKinds.extensionOf(this.param.name);
+    const extension: string = FileKinds.extensionOf(this.currentName);
     if (extension !== 'ts' && extension !== 'm2ts' && extension !== 'mts' && extension !== 'm2v') {
       return;
     }
     try {
       const client = await this.container.repository!.clientFor(source);
-      const stat = await client.stat(this.param.path);
-      const reader: ClientByteReader = new ClientByteReader(client, this.param.path, stat.size);
+      const stat = await client.stat(this.currentPath);
+      const reader: ClientByteReader = new ClientByteReader(client, this.currentPath, stat.size);
       const durationMs: number = await MpegTsDuration.probe(reader);
       if (durationMs > 0 && !this.disposed) {
         this.pcrDurationMs = durationMs;
@@ -162,8 +186,13 @@ export struct VideoPlayerPage {
   }
 
   aboutToAppear(): void {
+    this.currentName = this.param.name;
+    this.currentPath = this.param.path;
     this.mpvEngine.onChange((state: VideoState) => {
       this.applyState(state);
+    });
+    this.mpvEngine.bindEnd(() => {
+      this.handleVideoCompleted();
     });
     // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
     this.setKeepScreenOn(true);
@@ -240,39 +269,31 @@ export struct VideoPlayerPage {
 
   /** 把外挂字幕候选并入 mpv 的内嵌轨表；外挂选中项优先显示 */
   private mergeExternalSubtitleTracks(): void {
-    const embedded: SubtitleTrackInfo[] = this.videoState.subtitleTracks;
+    // 只保留引擎的内嵌轨，再拼接外挂轨，避免多次合并产生重复项
+    const embedded: SubtitleTrackInfo[] =
+      this.videoState.subtitleTracks.filter((track: SubtitleTrackInfo): boolean =>
+        track.origin === SubtitleOrigin.EMBEDDED);
     const external: SubtitleTrackInfo[] = this.subtitleManager.tracks();
-    if (external.length > 0) {
-      this.videoState.subtitleTracks = embedded.concat(external);
-    }
+    this.videoState.subtitleTracks = embedded.concat(external);
     const externalActive: number = this.subtitleManager.active();
     if (externalActive !== SubtitleIds.OFF) {
       this.videoState.selectedSubtitleId = externalActive;
     }
   }
 
-  /** XComponent 就绪：首次打开或重建后按当前进度起播 mpv */
+  /** XComponent 就绪：首次打开；surface 重建由 mpv 播放器自行重新绑定 */
   private onSurfaceReady(): void {
-    this.surfaceReady = true;
     if (this.playable === null) {
       this.open();
-      return;
     }
-    this.startMpvPlayback(this.videoState.positionMs);
   }
 
-  private startMpvPlayback(startMs: number): void {
-    if (this.playable === null || this.mpvStarted) {
+  /** 视频自然播放结束：切到同目录列表的下一部（列表循环） */
+  private handleVideoCompleted(): void {
+    if (this.switchingVideo || this.disposed || this.videoEntries.length === 0) {
       return;
     }
-    this.mpvStarted = true;
-    // 外挂字幕由叠加层渲染时，mpv 必须关闭内嵌字幕；否则交给 mpv 自动选择。
-    // 默认会挂载第一个外挂文本字幕（仍在后台加载）时也先关闭内嵌轨，避免内外字幕同时闪一下。
-    const externalActive: number = this.subtitleManager.active();
-    const useExternal: boolean = externalActive !== SubtitleIds.OFF || this.hasDefaultExternalText();
-    const initialSubtitleId: number = useExternal ? SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
-    this.mpvEngine.open(this.playable, this.param.name, startMs, initialSubtitleId,
-      this.mpvDirectUrl, this.mpvHeaders);
+    this.playVideoAt(this.videoIndex + 1);
   }
 
   aboutToDisappear(): void {
@@ -301,10 +322,7 @@ export struct VideoPlayerPage {
     }
   }
 
-  /**
-   * 直接读取当前方向的窗口避让区，避免使用全局缓存的竖屏状态栏高度。
-   * 只在 >0 时更新：状态栏暂时隐藏时保留上次高度，重新显示时标题栏不会跳动。
-   */
+  /** 读取状态栏/底部手势条避让高度（只在 >0 时更新，隐藏时保留上次值） */
   private refreshStatusBarInset(): void {
     const stage: window.WindowStage | null = this.container.windowStage();
     if (stage === null) {
@@ -313,9 +331,8 @@ export struct VideoPlayerPage {
     try {
       const win: window.Window = stage.getMainWindowSync();
       const system: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM);
-      const heightPx: number = system.topRect.height;
-      if (heightPx > 0) {
-        this.statusBarInsetVp = this.getUIContext().px2vp(heightPx);
+      if (system.topRect.height > 0) {
+        this.statusBarInsetVp = this.getUIContext().px2vp(system.topRect.height);
       }
     } catch (err) {
       Logger.warn('VideoPlayerPage', '读取状态栏高度失败');
@@ -489,7 +506,6 @@ export struct VideoPlayerPage {
     // 标题栏与系统状态栏一起显隐；画面铺满窗口由 SafeArea.enterVideoFullscreen 保证，
     // 状态栏变化不会再改变 Navigation 的 padding，因此画面尺寸保持稳定。
     if (this.fullscreen) {
-      this.statusBarVisible = visible;
       WindowTheme.setStatusBarVisible(visible);
     }
   }
@@ -516,8 +532,8 @@ export struct VideoPlayerPage {
       const password: string = await this.container.repository!.passwordOf(source);
       const base: string = source.url.endsWith('/') ?
         source.url.substring(0, source.url.length - 1) : source.url;
-      const relative: string = this.param.path.startsWith('/') ?
-        this.param.path.substring(1) : this.param.path;
+      const relative: string = this.currentPath.startsWith('/') ?
+        this.currentPath.substring(1) : this.currentPath;
       this.mpvDirectUrl = `${base}/${SourceUrl.encodePath(relative)}`;
       this.mpvHeaders = MpvVideoEngine.basicAuthHeaders(source.username, password);
       Logger.info('VideoPlayerPage', `mpv 直连 WebDAV: ${this.mpvDirectUrl}`);
@@ -539,38 +555,116 @@ export struct VideoPlayerPage {
       this.setKeepScreenOn(false);
       return;
     }
+    this.source = source;
+    await this.loadVideoPlaylist(source);
+    await this.playVideoAt(this.videoIndex);
+  }
+
+  private fallbackEntry(): FileEntry {
+    return {
+      name: this.param.name,
+      path: this.param.path,
+      isDirectory: false,
+      size: this.param.size,
+      lastModified: 0,
+      mimeType: '',
+      kind: this.param.kind
+    };
+  }
+
+  /** 加载同目录视频文件，构成可自动连播的列表 */
+  private async loadVideoPlaylist(source: FileSource): Promise<void> {
+    const fallback: FileEntry[] = [this.fallbackEntry()];
     try {
-      const entry: FileEntry = {
-        name: this.param.name,
-        path: this.param.path,
-        isDirectory: false,
-        size: this.param.size,
-        lastModified: 0,
-        mimeType: '',
-        kind: this.param.kind
-      };
+      const parent: string = VideoPlayerPage.parentOf(this.param.path);
+      const entries: FileEntry[] = await this.container.repository!.list(source, parent);
+      const videos: FileEntry[] = [];
+      for (const entry of entries) {
+        if (!entry.isDirectory && entry.kind === PreviewKind.VIDEO) {
+          videos.push(entry);
+        }
+      }
+      if (videos.length === 0) {
+        this.videoEntries = fallback;
+        this.videoIndex = 0;
+        return;
+      }
+      videos.sort((a: FileEntry, b: FileEntry): number => {
+        if (a.name === b.name) {
+          return 0;
+        }
+        return a.name < b.name ? -1 : 1;
+      });
+      let index: number = 0;
+      for (let i = 0; i < videos.length; i++) {
+        if (videos[i].path === this.param.path) {
+          index = i;
+          break;
+        }
+      }
+      this.videoEntries = videos;
+      this.videoIndex = index;
+      Logger.info('VideoPlayerPage', `视频播放列表 ${videos.length} 项，当前 ${index + 1}`);
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '加载视频目录失败，仅播放当前文件');
+      this.videoEntries = fallback;
+      this.videoIndex = 0;
+    }
+  }
+
+  /** 播放列表中的某一项；首次播放与自动连播共用同一套流程 */
+  private async playVideoAt(index: number): Promise<void> {
+    const source: FileSource | null = this.source;
+    if (source === null || this.videoEntries.length === 0 || this.switchingVideo) {
+      return;
+    }
+    this.switchingVideo = true;
+    try {
+      const total: number = this.videoEntries.length;
+      let target: number = index % total;
+      if (target < 0) {
+        target += total;
+      }
+      const entry: FileEntry = this.videoEntries[target];
+      this.videoIndex = target;
+      this.currentName = entry.name;
+      this.currentPath = entry.path;
+      this.pcrDurationMs = 0;
+      this.pcrProbeAttempts = 0;
+      this.clearPcrProbeTimer();
+      this.subtitleSelectSeq++;
+      this.externalSubtitleText = '';
+      this.subtitleNotice = '';
+      this.clearSubtitleNoticeTimer();
+      this.hidePgsOverlay();
+      this.subtitleSwitchGraceUntil = 0;
+      this.videoState.selectedSubtitleId = SubtitleIds.OFF;
+
       const playable: PlayableMedia = await this.container.repository!.playable(source, entry);
       if (this.disposed) {
         return;
       }
       this.playable = playable;
       this.usedStream = playable.url.length > 0;
-      Logger.info('VideoPlayerPage', `播放来源: ${this.usedStream ? 'stream ' + playable.url : 'path ' + playable.path}`);
+      Logger.info('VideoPlayerPage',
+        `播放来源: ${this.usedStream ? 'stream ' + playable.url : 'path ' + playable.path}`);
       await this.prepareDirectSource(source);
       // 内嵌字幕交给 mpv；这里只负责发现同目录外挂字幕，作为叠加层候选
       const cacheDir: string = this.container.context()?.cacheDir ?? '';
       this.subtitleManager.configure(this.container.repository!, source, playable, cacheDir, 1920, 1080);
       this.subtitleManager.setEmbedded([]);
-      await this.subtitleManager.discover(VideoPlayerPage.parentOf(this.param.path),
-        VideoPlayerPage.baseName(this.param.name));
+      await this.subtitleManager.discover(VideoPlayerPage.parentOf(entry.path),
+        VideoPlayerPage.baseName(entry.name));
       if (this.disposed) {
         return;
       }
       this.mergeExternalSubtitleTracks();
       this.pickDefaultSubtitle();
-      if (this.surfaceReady) {
-        this.startMpvPlayback(0);
-      }
+      const externalActive: number = this.subtitleManager.active();
+      const useExternal: boolean = externalActive !== SubtitleIds.OFF || this.hasDefaultExternalText();
+      const initialSubtitleId: number = useExternal ? SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
+      this.mpvEngine.open(playable, entry.name, 0, initialSubtitleId,
+        this.mpvDirectUrl, this.mpvHeaders);
       this.scheduleHide();
       if (this.videoState.durationMs <= 0) {
         this.schedulePcrProbe(source, 10000);
@@ -579,6 +673,66 @@ export struct VideoPlayerPage {
       Logger.error('VideoPlayerPage', '打开视频失败', err as Error);
       // 引擎没有起来，不会有状态回调；否则亮屏会一直保持到退出页面
       this.setKeepScreenOn(false);
+    } finally {
+      this.switchingVideo = false;
+    }
+  }
+
+  /** 从播放列表菜单手动选择 */
+  private selectVideo(index: number): void {
+    if (index === this.videoIndex) {
+      return;
+    }
+    this.playVideoAt(index);
+  }
+
+  /** 选择本地字幕文件并立即加载 */
+  private async pickSubtitleFile(): Promise<void> {
+    try {
+      const options: picker.DocumentSelectOptions = new picker.DocumentSelectOptions();
+      options.maxSelectNumber = 1;
+      const documentPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker();
+      const uris: string[] = await documentPicker.select(options);
+      if (uris.length === 0) {
+        return;
+      }
+      const uri: string = uris[0];
+      const slash: number = uri.lastIndexOf('/');
+      const rawName: string = slash >= 0 ? uri.substring(slash + 1) : uri;
+      let name: string = rawName;
+      try {
+        name = decodeURIComponent(rawName);
+      } catch (err) {
+        name = rawName;
+      }
+      const cacheDir: string = this.container.context()?.cacheDir ?? '';
+      if (cacheDir.length === 0) {
+        this.showSubtitleNotice('无法读取本地字幕');
+        return;
+      }
+      const dot: number = name.lastIndexOf('.');
+      const ext: string = dot >= 0 ? name.substring(dot + 1).toLowerCase() : '';
+      if (['srt', 'vtt', 'ass', 'ssa', 'sup'].indexOf(ext) < 0) {
+        this.showSubtitleNotice('不支持的字幕格式');
+        return;
+      }
+      const target: string = `${cacheDir}/subtitle_local_${Date.now()}.${ext}`;
+      const srcFile: fs.File = fs.openSync(uri, fs.OpenMode.READ_ONLY);
+      try {
+        fs.copyFileSync(srcFile.fd, target);
+      } finally {
+        fs.closeSync(srcFile);
+      }
+      const track: SubtitleTrackInfo | null = this.subtitleManager.addLocalSubtitle(target, name);
+      if (track === null) {
+        this.showSubtitleNotice('字幕加载失败');
+        return;
+      }
+      this.mergeExternalSubtitleTracks();
+      this.handleSubtitleSelect(track.id);
+    } catch (err) {
+      Logger.warn('VideoPlayerPage', '选择本地字幕失败');
+      this.showSubtitleNotice('选择字幕失败');
     }
   }
 
@@ -1178,7 +1332,7 @@ export struct VideoPlayerPage {
       .backgroundColor($r('app.color.player_scrim'))
       .onClick(() => this.stack.pop())
 
-      Text(this.param.name)
+      Text(this.currentName.length > 0 ? this.currentName : this.param.name)
         .fontSize(15)
         .fontColor(Color.White)
         .maxLines(1)
@@ -1189,7 +1343,7 @@ export struct VideoPlayerPage {
       .padding({
         left: 12,
         right: 12,
-        top: (this.fullscreen && this.statusBarVisible ? this.statusBarInsetVp : 0) + 2,
+        top: this.fullscreen ? this.statusBarInsetVp : 8,
         bottom: 2
       })
       .position({ x: 0, y: 0 })
@@ -1270,9 +1424,21 @@ export struct VideoPlayerPage {
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
-          .bindMenu(this.speedMenu(), {
-            onAppear: () => this.clearHideTimer(),
-            onDisappear: () => this.scheduleHide()
+          .onClick(() => this.toggleToolMenu('speed'))
+          .bindPopup(this.activeMenu === 'speed', {
+            builder: this.toolMenuPopup,
+            placement: Placement.Top,
+            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            enableArrow: false,
+            autoCancel: true,
+            radius: 14,
+            shadow: { radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 },
+            onStateChange: (event: VideoPopupStateEvent) => {
+              if (!event.isVisible && this.activeMenu === 'speed') {
+                this.activeMenu = 'none';
+                this.scheduleHide();
+              }
+            }
           })
 
         Button('音轨')
@@ -1283,9 +1449,21 @@ export struct VideoPlayerPage {
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
-          .bindMenu(this.audioMenu(), {
-            onAppear: () => this.clearHideTimer(),
-            onDisappear: () => this.scheduleHide()
+          .onClick(() => this.toggleToolMenu('audio'))
+          .bindPopup(this.activeMenu === 'audio', {
+            builder: this.toolMenuPopup,
+            placement: Placement.Top,
+            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            enableArrow: false,
+            autoCancel: true,
+            radius: 14,
+            shadow: { radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 },
+            onStateChange: (event: VideoPopupStateEvent) => {
+              if (!event.isVisible && this.activeMenu === 'audio') {
+                this.activeMenu = 'none';
+                this.scheduleHide();
+              }
+            }
           })
 
         Button('字幕')
@@ -1296,10 +1474,48 @@ export struct VideoPlayerPage {
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
-          .bindMenu(this.subtitleMenu(), {
-            onAppear: () => this.clearHideTimer(),
-            onDisappear: () => this.scheduleHide()
+          .onClick(() => this.toggleToolMenu('subtitle'))
+          .bindPopup(this.activeMenu === 'subtitle', {
+            builder: this.toolMenuPopup,
+            placement: Placement.Top,
+            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            enableArrow: false,
+            autoCancel: true,
+            radius: 14,
+            shadow: { radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 },
+            onStateChange: (event: VideoPopupStateEvent) => {
+              if (!event.isVisible && this.activeMenu === 'subtitle') {
+                this.activeMenu = 'none';
+                this.scheduleHide();
+              }
+            }
           })
+
+        Button('列表')
+          .type(ButtonType.Normal)
+          .borderRadius(8)
+          .width(TOOL_WIDTH)
+          .height(TOOL_HEIGHT)
+          .fontSize(13)
+          .fontColor(Color.White)
+          .backgroundColor('#33FFFFFF')
+          .onClick(() => this.toggleToolMenu('video'))
+          .bindPopup(this.activeMenu === 'video', {
+            builder: this.toolMenuPopup,
+            placement: Placement.Top,
+            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            enableArrow: false,
+            autoCancel: true,
+            radius: 14,
+            shadow: { radius: 24, color: '#66000000', offsetX: 0, offsetY: 8 },
+            onStateChange: (event: VideoPopupStateEvent) => {
+              if (!event.isVisible && this.activeMenu === 'video') {
+                this.activeMenu = 'none';
+                this.scheduleHide();
+              }
+            }
+          })
+          .accessibilityText(`播放列表 ${this.videoIndex + 1}/${this.videoEntries.length}`)
       }
       .width('100%')
       .justifyContent(FlexAlign.SpaceEvenly)
@@ -1320,61 +1536,246 @@ export struct VideoPlayerPage {
     .margin({ bottom: Math.max(12, this.bottomInsetVp) })
   }
 
-  @Builder
-  speedMenu() {
-    Menu() {
-      ForEach(PlaybackSpeeds.LIST, (speed: number) => {
-        MenuItem({ content: speed === this.videoState.speed ? `✓ ${PlaybackSpeeds.label(speed)}` :
-          PlaybackSpeeds.label(speed) })
-          .onClick(() => {
-            this.controllerSetSpeed(speed);
-            this.scheduleHide();
-          })
-      }, (speed: number) => `${speed}`)
+  private toggleToolMenu(menu: string): void {
+    if (this.activeMenu === menu) {
+      this.activeMenu = 'none';
+      this.scheduleHide();
+      return;
     }
+    this.activeMenu = menu;
+    this.clearHideTimer();
+    // List 首次布局完成后再定位，避免弹出时从顶部开始
+    setTimeout(() => {
+      this.scrollToolMenuToSelected(menu);
+    }, 80);
+    setTimeout(() => {
+      this.scrollToolMenuToSelected(menu);
+    }, 240);
   }
 
-  @Builder
-  audioMenu() {
-    Menu() {
-      if (this.videoState.audioTracks.length === 0) {
-        MenuItem({ content: '没有可切换的音轨' })
-          .enabled(false)
+  private closeToolMenu(): void {
+    this.activeMenu = 'none';
+    this.scheduleHide();
+  }
+
+  private scrollToolMenuToSelected(menu: string): void {
+    try {
+      if (menu === 'video') {
+        this.videoMenuScroller.scrollToIndex(this.videoIndex, false, ScrollAlign.CENTER);
+      } else if (menu === 'audio') {
+        this.audioMenuScroller.scrollToIndex(this.audioSelectedIndex(), false, ScrollAlign.CENTER);
+      } else if (menu === 'subtitle') {
+        this.subtitleMenuScroller.scrollToIndex(this.subtitleSelectedIndex(), false, ScrollAlign.CENTER);
+      } else if (menu === 'speed') {
+        this.speedMenuScroller.scrollToIndex(this.speedSelectedIndex(), false, ScrollAlign.CENTER);
       }
-      ForEach(this.videoState.audioTracks, (track: TrackOption) => {
-        MenuItem({
-          content: track.index === this.videoState.selectedAudioId ? `✓ ${track.label}` : track.label
-        })
-          .onClick(() => {
-            this.controllerSelectTrack(track.index);
-            this.scheduleHide();
+    } catch (err) {
+      Logger.debug('VideoPlayerPage', '菜单定位失败');
+    }
+  }
+
+  private audioSelectedIndex(): number {
+    for (let i = 0; i < this.videoState.audioTracks.length; i++) {
+      if (this.videoState.audioTracks[i].index === this.videoState.selectedAudioId) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  private subtitleSelectedIndex(): number {
+    if (this.videoState.selectedSubtitleId === SubtitleIds.OFF) {
+      return 0;
+    }
+    for (let i = 0; i < this.videoState.subtitleTracks.length; i++) {
+      if (this.videoState.subtitleTracks[i].id === this.videoState.selectedSubtitleId) {
+        return i + 1;
+      }
+    }
+    return 0;
+  }
+
+  private speedSelectedIndex(): number {
+    for (let i = 0; i < PlaybackSpeeds.LIST.length; i++) {
+      if (PlaybackSpeeds.LIST[i] === this.videoState.speed) {
+        return i;
+      }
+    }
+    return 0;
+  }
+
+  private menuHeight(count: number): number {
+    const visible: number = count < 1 ? 1 : (count > 7 ? 7 : count);
+    return visible * 44 + 10;
+  }
+
+  @Builder
+  toolMenuPopup() {
+    Column() {
+      if (this.activeMenu === 'video') {
+        this.videoMenuContent()
+      } else if (this.activeMenu === 'audio') {
+        this.audioMenuContent()
+      } else if (this.activeMenu === 'speed') {
+        this.speedMenuContent()
+      } else {
+        this.subtitleMenuContent()
+      }
+    }
+    .width(300)
+    .padding(6)
+  }
+
+  @Builder
+  menuRow($$: VideoToolMenuRow) {
+    Row() {
+      Text($$.label)
+        .fontSize(14)
+        .fontColor($$.selected ? Color.White : '#F2FFFFFF')
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .backgroundColor($$.selected ? $r('app.color.brand') : Color.Transparent)
+    .borderRadius(8)
+    .opacity($$.enabled ? 1 : 0.4)
+    .onClick(() => {
+      if ($$.enabled) {
+        $$.onTap();
+      }
+    })
+  }
+
+  @Builder
+  videoMenuContent() {
+    List({ space: 2, scroller: this.videoMenuScroller }) {
+      ForEach(this.videoEntries, (entry: FileEntry, index: number) => {
+        ListItem() {
+          this.menuRow({
+            label: entry.name,
+            selected: index === this.videoIndex,
+            enabled: true,
+            onTap: () => {
+              this.closeToolMenu();
+              this.selectVideo(index);
+            }
           })
-      }, (track: TrackOption) => `a${track.index}`)
+        }
+      }, (entry: FileEntry, index: number) => `v${entry.path}`)
+    }
+    .width('100%')
+    .height(this.menuHeight(this.videoEntries.length))
+    .scrollBar(BarState.Auto)
+    .edgeEffect(EdgeEffect.None)
+    .contentStartOffset(2)
+    .contentEndOffset(8)
+  }
+
+  @Builder
+  audioMenuContent() {
+    if (this.videoState.audioTracks.length === 0) {
+      this.menuRow({
+        label: '没有可切换的音轨',
+        selected: false,
+        enabled: false,
+        onTap: () => {
+        }
+      })
+    } else {
+      List({ space: 2, scroller: this.audioMenuScroller }) {
+        ForEach(this.videoState.audioTracks, (track: TrackOption) => {
+          ListItem() {
+            this.menuRow({
+              label: track.label,
+              selected: track.index === this.videoState.selectedAudioId,
+              enabled: true,
+              onTap: () => {
+                this.closeToolMenu();
+                this.controllerSelectTrack(track.index);
+              }
+            })
+          }
+        }, (track: TrackOption) => `a${track.index}`)
+      }
+      .width('100%')
+      .height(this.menuHeight(this.videoState.audioTracks.length))
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.None)
     }
   }
 
   @Builder
-  subtitleMenu() {
-    Menu() {
-      MenuItem({ content: this.videoState.selectedSubtitleId === SubtitleIds.OFF ? '✓ 关闭字幕' : '关闭字幕' })
-        .onClick(() => {
-          this.handleSubtitleSelect(SubtitleIds.OFF);
-          this.scheduleHide();
+  speedMenuContent() {
+    List({ space: 2, scroller: this.speedMenuScroller }) {
+      ForEach(PlaybackSpeeds.LIST, (speed: number) => {
+        ListItem() {
+          this.menuRow({
+            label: PlaybackSpeeds.label(speed),
+            selected: speed === this.videoState.speed,
+            enabled: true,
+            onTap: () => {
+              this.closeToolMenu();
+              this.controllerSetSpeed(speed);
+            }
+          })
+        }
+      }, (speed: number) => `sp${speed}`)
+    }
+    .width('100%')
+    .height(this.menuHeight(PlaybackSpeeds.LIST.length))
+    .scrollBar(BarState.Auto)
+    .edgeEffect(EdgeEffect.None)
+    .contentStartOffset(2)
+    .contentEndOffset(8)
+  }
+
+  @Builder
+  subtitleMenuContent() {
+    List({ space: 2, scroller: this.subtitleMenuScroller }) {
+      ListItem() {
+        this.menuRow({
+          label: '关闭字幕',
+          selected: this.videoState.selectedSubtitleId === SubtitleIds.OFF,
+          enabled: true,
+          onTap: () => {
+            this.closeToolMenu();
+            this.handleSubtitleSelect(SubtitleIds.OFF);
+          }
         })
-      if (this.videoState.subtitleTracks.length === 0) {
-        MenuItem({ content: '没有字幕轨' })
-          .enabled(false)
       }
       ForEach(this.videoState.subtitleTracks, (track: SubtitleTrackInfo) => {
-        MenuItem({
-          content: track.id === this.videoState.selectedSubtitleId ? `✓ ${track.label}` : track.label
-        })
-          .enabled(track.supported)
-          .onClick(() => {
-            this.handleSubtitleSelect(track.id);
-            this.scheduleHide();
+        ListItem() {
+          this.menuRow({
+            label: track.label,
+            selected: track.id === this.videoState.selectedSubtitleId,
+            enabled: track.supported,
+            onTap: () => {
+              this.closeToolMenu();
+              this.handleSubtitleSelect(track.id);
+            }
           })
+        }
       }, (track: SubtitleTrackInfo) => `s${track.id}`)
+      ListItem() {
+        this.menuRow({
+          label: '选择本地字幕…',
+          selected: false,
+          enabled: true,
+          onTap: () => {
+            this.closeToolMenu();
+            this.pickSubtitleFile();
+          }
+        })
+      }
     }
+    .width('100%')
+    .height(this.menuHeight(this.videoState.subtitleTracks.length + 2))
+    .scrollBar(BarState.Auto)
+    .edgeEffect(EdgeEffect.None)
+    .contentStartOffset(2)
+    .contentEndOffset(8)
   }
+
 }

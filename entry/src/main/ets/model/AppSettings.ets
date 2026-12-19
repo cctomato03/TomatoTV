@@ -7,6 +7,8 @@ export interface AppSettings {
   sortMode: SortMode;
   forceTvLayout: boolean;
   cacheLimitMb: number;
+  /** 音频播放模式：list / single / shuffle */
+  playMode: string;
 }
 
 export class SettingsDefaults {
@@ -15,7 +17,8 @@ export class SettingsDefaults {
       viewMode: 'list',
       sortMode: 'nameAsc',
       forceTvLayout: false,
-      cacheLimitMb: 512
+      cacheLimitMb: 512,
+      playMode: 'list'
     };
   }
 }
@@ -28,7 +31,15 @@ export class SettingsValidation {
     out.forceTvLayout = value.forceTvLayout === true;
     const limit: number = Number(value.cacheLimitMb);
     out.cacheLimitMb = Number.isFinite(limit) && limit >= 64 ? Math.floor(limit) : 512;
+    out.playMode = SettingsValidation.validPlayMode(value.playMode);
     return out;
+  }
+
+  static validPlayMode(mode: string): string {
+    if (mode === 'single' || mode === 'shuffle' || mode === 'list') {
+      return mode;
+    }
+    return 'list';
   }
 
   static validSort(mode: SortMode): SortMode {

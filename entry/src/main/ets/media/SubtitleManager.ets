@@ -2,6 +2,7 @@ import { fileIo as fs, ReadOptions } from '@kit.CoreFileKit';
 import { cryptoFramework } from '@kit.CryptoArchitectureKit';
 import { util } from '@kit.ArkTS';
 import { FileEntry } from '../model/FileEntry';
+import { PreviewKind } from '../model/FileKinds';
 import { FileSource } from '../model/FileSource';
 import { PlayableMedia } from '../data/fs/FileSystemClient';
 import { FileRepository, TextDecoderUtil } from '../data/repo/FileRepository';
@@ -18,6 +19,8 @@ export interface SubtitleCandidate {
   extension: string;
   kind: string;
   label: string;
+  /** 用户从本地选择的字幕：直接使用该路径，不再回源下载 */
+  localPath: string;
 }
 
 export class SubtitleLoadResult {
@@ -232,7 +235,8 @@ export class SubtitleManager {
         entry: entry,
         extension: extension,
         kind: kind,
-        label: label
+        label: label,
+        localPath: ''
       });
     }
     // 精确同名优先，其次按后缀/扩展名稳定排序
@@ -257,6 +261,63 @@ export class SubtitleManager {
     if (this.candidates.length > 0) {
       Logger.info('SubtitleManager', `发现 ${this.candidates.length} 个外挂字幕`);
     }
+  }
+
+  /**
+   * 把用户从本地选择的字幕文件加入候选轨（仅当前播放会话有效）。
+   * 返回新轨信息；格式不支持时返回 null。
+   */
+  addLocalSubtitle(localPath: string, displayName: string): SubtitleTrackInfo | null {
+    if (localPath.length === 0) {
+      return null;
+    }
+    const dot: number = displayName.lastIndexOf('.');
+    const extension: string = dot > 0 ? displayName.substring(dot + 1).toLowerCase() : '';
+    if (ALL_EXTENSIONS.indexOf(extension) < 0) {
+      return null;
+    }
+    // 同一个文件重复选择时直接复用
+    for (const existing of this.candidates) {
+      if (existing.localPath === localPath) {
+        return {
+          id: existing.id,
+          label: existing.label,
+          codec: existing.extension,
+          kind: existing.kind,
+          origin: SubtitleOrigin.EXTERNAL,
+          supported: true
+        };
+      }
+    }
+    const kind: string = BITMAP_EXTENSIONS.indexOf(extension) >= 0 ? SubtitleKind.BITMAP : SubtitleKind.TEXT;
+    const id: number = SubtitleIds.externalId(this.candidates.length);
+    const label: string = `本地 · ${displayName}`;
+    const candidate: SubtitleCandidate = {
+      id: id,
+      entry: {
+        name: displayName,
+        path: localPath,
+        isDirectory: false,
+        size: 0,
+        lastModified: 0,
+        mimeType: '',
+        kind: PreviewKind.OTHER
+      },
+      extension: extension,
+      kind: kind,
+      label: label,
+      localPath: localPath
+    };
+    this.candidates.push(candidate);
+    Logger.info('SubtitleManager', `已添加本地字幕 ${displayName}`);
+    return {
+      id: id,
+      label: label,
+      codec: extension,
+      kind: kind,
+      origin: SubtitleOrigin.EXTERNAL,
+      supported: true
+    };
   }
 
   /**
@@ -943,6 +1004,10 @@ export class SubtitleManager {
 
   /** 远程字幕先物化到缓存目录；本机直接返回原路径 */
   private async materialize(candidate: SubtitleCandidate): Promise<string> {
+    // 本地选择的字幕已经是可读路径，直接使用
+    if (candidate.localPath.length > 0) {
+      return candidate.localPath;
+    }
     const repository: FileRepository | null = this.repository;
     const source: FileSource | null = this.source;
     if (repository === null || source === null) {

@@ -1,8 +1,7 @@
-import { common } from '@kit.AbilityKit';
+import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
-import { fileIo as fs } from '@kit.CoreFileKit';
-import { photoAccessHelper } from '@kit.MediaLibraryKit';
-import { image } from '@kit.ImageKit';
+import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
+import { uiMaterial } from '@kit.ArkUI';
 import { AppContainer } from '../../app/AppContainer';
 import { FileEntry } from '../../model/FileEntry';
 import { PreviewKind } from '../../model/FileKinds';
@@ -12,19 +11,10 @@ import { AudioEngine, AudioMetadata } from '../../media/AudioEngine';
 import { AudioPlayMode, MediaDefaults, AudioState, PlaybackSpeeds, PlaylistItem } from '../../media/MediaTypes';
 import { LyricLine, LyricsRepository } from '../../media/LyricsRepository';
 import { PlayableMedia } from '../../data/fs/FileSystemClient';
-import { AudioTagOverride, AudioTagStore } from '../../data/store/AudioTagStore';
-import { ImageLoader, LoadedImage } from '../../utils/ImageLoader';
 import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
-
-/** 元数据编辑输入行参数（@Builder 单参数对象，保证状态变更可刷新） */
-interface AudioEditField {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-}
 
 /** 音频播放页（规范 §7.11）：当前目录播放列表、封面、歌词、后台播放 */
 @Component
@@ -39,17 +29,6 @@ export struct AudioPlayerPage {
   @State playMode: string = AudioPlayMode.LIST;
   @State infoFormat: string = '';
   @State infoSize: number = 0;
-  /** 元数据编辑态 */
-  @State editing: boolean = false;
-  @State editTitle: string = '';
-  @State editArtist: string = '';
-  @State editAlbum: string = '';
-  @State editAlbumArtist: string = '';
-  @State editComposer: string = '';
-  @State editGenre: string = '';
-  @State editDate: string = '';
-  @State editComment: string = '';
-  @State editCover: image.PixelMap | null = null;
   /** 滚动歌词 */
   @State lyricLines: LyricLine[] = [];
   @State lyricIndex: number = -1;
@@ -61,17 +40,18 @@ export struct AudioPlayerPage {
   private usedStream: boolean = false;
   private retriedCache: boolean = false;
   private playlistEntries: FileEntry[] = [];
-  private tagStore: AudioTagStore = new AudioTagStore();
-  private originalMetadata: AudioMetadata | null = null;
-  private editCoverPath: string = '';
   private lastLyricsRaw: string | null = null;
   private lyricScroller: Scroller = new Scroller();
   private playlistScroller: Scroller = new Scroller();
   /** 随机播放队列：洗牌后依次消费，避免“随机”总是落到下一首 */
   private shuffleQueue: number[] = [];
+  /** 音频后台连续任务：避免熄屏后进程/回调被挂起，播完无法自动切歌 */
+  private backgroundRunning: boolean = false;
 
   aboutToAppear(): void {
     WindowTheme.light();
+    // 播放模式持久化：进入页面沿用上次选择的模式
+    this.playMode = this.container.settings().playMode;
     this.engine.onChange((state: AudioState) => {
       this.audioState = state;
       this.speedLabel = PlaybackSpeeds.label(state.speed);
@@ -93,15 +73,63 @@ export struct AudioPlayerPage {
     });
     const context: common.UIAbilityContext | null = this.container.context();
     if (context !== null) {
-      this.tagStore.init(context);
-      this.engine.ensureSession(context);
+      this.setupBackground(context);
     }
     this.bootstrap();
   }
 
   aboutToDisappear(): void {
     WindowTheme.light();
+    this.stopBackgroundPlayback();
     this.engine.release();
+  }
+
+  private async setupBackground(context: common.UIAbilityContext): Promise<void> {
+    // 连续任务要求先有可用的 AVSession
+    await this.engine.ensureSession(context);
+    await this.startBackgroundPlayback(context);
+  }
+
+  /**
+   * 申请音频播放类的连续任务：熄屏后系统不会挂起进程/JS 回调，
+   * 播放完成事件才能及时触发自动切歌（AVSession 仍是播控入口）。
+   */
+  private async startBackgroundPlayback(context: common.UIAbilityContext): Promise<void> {
+    if (this.backgroundRunning) {
+      return;
+    }
+    try {
+      const info: wantAgent.WantAgentInfo = {
+        wants: [{
+          bundleName: context.abilityInfo.bundleName,
+          abilityName: context.abilityInfo.name
+        }],
+        actionType: wantAgent.OperationType.START_ABILITY,
+        requestCode: 0,
+        actionFlags: [wantAgent.WantAgentFlags.UPDATE_PRESENT_FLAG]
+      };
+      const agent: WantAgent = await wantAgent.getWantAgent(info);
+      await backgroundTaskManager.startBackgroundRunning(context,
+        backgroundTaskManager.BackgroundMode.AUDIO_PLAYBACK, agent);
+      this.backgroundRunning = true;
+      Logger.info('AudioPlayerPage', '已申请音频后台连续任务');
+    } catch (err) {
+      Logger.warn('AudioPlayerPage', '申请音频后台连续任务失败');
+    }
+  }
+
+  private stopBackgroundPlayback(): void {
+    if (!this.backgroundRunning) {
+      return;
+    }
+    this.backgroundRunning = false;
+    const context: common.UIAbilityContext | null = this.container.context();
+    if (context === null) {
+      return;
+    }
+    backgroundTaskManager.stopBackgroundRunning(context).catch((err: Error) => {
+      Logger.warn('AudioPlayerPage', '停止音频后台连续任务失败');
+    });
   }
 
   /** 歌词变化时重新解析；播放位置变化时滚动到当前行 */
@@ -257,14 +285,9 @@ export struct AudioPlayerPage {
       if (token !== this.loadToken) {
         return;
       }
-      this.originalMetadata = metadata;
-      const merged: AudioMetadata = await this.applyTagOverride(item.path, metadata);
-      if (token !== this.loadToken) {
-        return;
-      }
-      this.engine.setMetadata(merged);
+      this.engine.setMetadata(metadata);
       this.engine.setLyricsLoading();
-      const lyric: string | null = await LyricsRepository.search(merged.title, merged.artist);
+      const lyric: string | null = await LyricsRepository.search(metadata.title, metadata.artist);
       if (token !== this.loadToken) {
         return;
       }
@@ -333,6 +356,8 @@ export struct AudioPlayerPage {
 
   private cyclePlayMode(): void {
     this.playMode = AudioPlayMode.next(this.playMode);
+    // 用户选择后持久化，下次进入音频播放页沿用该模式
+    this.container.settingsStore.setPlayMode(this.playMode);
     // 每次进入随机模式重新洗牌，避免沿用上一轮的顺序
     this.shuffleQueue = [];
   }
@@ -369,158 +394,29 @@ export struct AudioPlayerPage {
     }
   }
 
-  /** 把用户保存的标签覆盖到文件元数据上（空字段沿用文件原值） */
-  private async applyTagOverride(path: string, meta: AudioMetadata): Promise<AudioMetadata> {
-    const tag: AudioTagOverride | null = this.tagStore.find(path);
-    if (tag === null) {
-      return meta;
-    }
-    return await AudioPlayerPage.mergeMetadata(meta, tag);
-  }
-
-  private static async mergeMetadata(meta: AudioMetadata, tag: AudioTagOverride): Promise<AudioMetadata> {
-    const merged: AudioMetadata = {
-      title: meta.title,
-      artist: meta.artist,
-      album: meta.album,
-      albumArtist: meta.albumArtist,
-      composer: meta.composer,
-      genre: meta.genre,
-      date: meta.date,
-      comment: meta.comment,
-      albumArt: meta.albumArt
-    };
-    if (tag.title.length > 0) {
-      merged.title = tag.title;
-    }
-    if (tag.artist.length > 0) {
-      merged.artist = tag.artist;
-    }
-    if (tag.album.length > 0) {
-      merged.album = tag.album;
-    }
-    if (tag.albumArtist.length > 0) {
-      merged.albumArtist = tag.albumArtist;
-    }
-    if (tag.composer.length > 0) {
-      merged.composer = tag.composer;
-    }
-    if (tag.genre.length > 0) {
-      merged.genre = tag.genre;
-    }
-    if (tag.date.length > 0) {
-      merged.date = tag.date;
-    }
-    if (tag.comment.length > 0) {
-      merged.comment = tag.comment;
-    }
-    if (tag.coverPath.length > 0) {
-      const loaded: LoadedImage = await ImageLoader.fromPath(tag.coverPath, 512);
-      if (loaded.pixelMap !== null) {
-        merged.albumArt = loaded.pixelMap;
-      }
-    }
-    return merged;
-  }
-
-  private metadataFromState(): AudioMetadata {
-    return {
-      title: this.audioState.title,
-      artist: this.audioState.artist,
-      album: this.audioState.album,
-      albumArtist: this.audioState.albumArtist,
-      composer: this.audioState.composer,
-      genre: this.audioState.genre,
-      date: this.audioState.date,
-      comment: this.audioState.comment,
-      albumArt: this.audioState.albumArt
-    };
-  }
-
-  private beginEdit(): void {
-    this.editTitle = this.audioState.title;
-    this.editArtist = this.audioState.artist;
-    this.editAlbum = this.audioState.album;
-    this.editAlbumArtist = this.audioState.albumArtist;
-    this.editComposer = this.audioState.composer;
-    this.editGenre = this.audioState.genre;
-    this.editDate = this.audioState.date;
-    this.editComment = this.audioState.comment;
-    this.editCover = this.audioState.albumArt;
-    const tag: AudioTagOverride | null = this.tagStore.find(this.currentItemPath());
-    this.editCoverPath = tag === null ? '' : tag.coverPath;
-    this.editing = true;
-  }
-
-  private cancelEdit(): void {
-    this.editing = false;
-    this.editCover = null;
-    this.editCoverPath = '';
-  }
-
-  private async saveEdit(): Promise<void> {
-    const path: string = this.currentItemPath();
-    if (path.length === 0) {
-      return;
-    }
-    const tag: AudioTagOverride = {
-      path: path,
-      title: this.editTitle.trim(),
-      artist: this.editArtist.trim(),
-      album: this.editAlbum.trim(),
-      albumArtist: this.editAlbumArtist.trim(),
-      composer: this.editComposer.trim(),
-      genre: this.editGenre.trim(),
-      date: this.editDate.trim(),
-      comment: this.editComment.trim(),
-      coverPath: this.editCoverPath
-    };
-    this.tagStore.save(tag);
-    const base: AudioMetadata = this.originalMetadata !== null ?
-      this.originalMetadata : this.metadataFromState();
-    const merged: AudioMetadata = await AudioPlayerPage.mergeMetadata(base, tag);
-    if (this.editCover !== null && this.editCoverPath.length > 0) {
-      merged.albumArt = this.editCover;
-    }
-    this.engine.setMetadata(merged);
-    this.editing = false;
-    // 元数据变化后按新的标题/艺术家重新匹配歌词
-    this.engine.setLyricsLoading();
-    const lyric: string | null = await LyricsRepository.search(merged.title, merged.artist);
-    this.engine.setLyrics(lyric, lyric === null ? '暂无歌词' : null);
-  }
-
-  /** 从图库选择图片作为封面，复制到应用缓存后解码显示 */
-  private async pickCover(): Promise<void> {
-    try {
-      const options: photoAccessHelper.PhotoSelectOptions = new photoAccessHelper.PhotoSelectOptions();
-      options.MIMEType = photoAccessHelper.PhotoViewMIMETypes.IMAGE_TYPE;
-      options.maxSelectNumber = 1;
-      const picker: photoAccessHelper.PhotoViewPicker = new photoAccessHelper.PhotoViewPicker();
-      const result: photoAccessHelper.PhotoSelectResult = await picker.select(options);
-      if (result.photoUris.length === 0) {
-        return;
-      }
-      const cacheDir: string = this.container.context()?.cacheDir ?? '';
-      if (cacheDir.length === 0) {
-        return;
-      }
-      const target: string = `${cacheDir}/tag_cover_${Date.now()}.img`;
-      fs.copyFileSync(result.photoUris[0], target);
-      const loaded: LoadedImage = await ImageLoader.fromPath(target, 512);
-      if (loaded.pixelMap === null) {
-        return;
-      }
-      this.editCoverPath = target;
-      this.editCover = loaded.pixelMap;
-    } catch (err) {
-      Logger.warn('AudioPlayerPage', '选择封面失败');
-    }
-  }
-
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
+        // 封面作为整页背景：等比裁切铺满，不做拉伸
+        if (this.audioState.albumArt !== null) {
+          Image(this.audioState.albumArt)
+            .width('100%')
+            .height('100%')
+            .objectFit(ImageFit.Cover)
+            .blur(30)
+            .scale({ x: 1.15, y: 1.15 })
+            .hitTestBehavior(HitTestMode.None)
+          // 浅色遮罩保证当前浅色主题的文字与控件可读
+          Column()
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              angle: 180,
+              colors: [['#8CFFFBF8', 0], ['#D9FFFBF8', 0.45], ['#F2FFFBF8', 1]]
+            })
+            .hitTestBehavior(HitTestMode.None)
+        }
+
         Column() {
           Row({ space: 8 }) {
             Button({ type: ButtonType.Circle }) {
@@ -663,7 +559,9 @@ export struct AudioPlayerPage {
                 .borderRadius(17)
                 .fontColor($r('app.color.text_primary'))
                 .fontSize(13)
-                .bindMenu(this.speedMenu())
+                .bindMenu(this.speedMenu(), {
+                  systemMaterial: new uiMaterial.ImmersiveMaterial()
+                })
               Button('列表')
                 .height(34)
                 .backgroundColor('#66FFFFFF')
@@ -712,6 +610,7 @@ export struct AudioPlayerPage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
+      .clip(true)
       .onKeyEvent((event: KeyEvent) => {
         if (event.type !== KeyType.Down) {
           return;
@@ -737,7 +636,7 @@ export struct AudioPlayerPage {
       height: 600,
       dragBar: true,
       showClose: false,
-      backgroundColor: $r('app.color.surface'),
+      systemMaterial: new uiMaterial.ImmersiveMaterial(),
       onDisappear: () => {
         this.openSheet('none');
       }
@@ -814,6 +713,8 @@ export struct AudioPlayerPage {
     Menu() {
       ForEach(PlaybackSpeeds.LIST, (speed: number) => {
         MenuItem({ content: PlaybackSpeeds.label(speed) })
+          .selected(speed === this.audioState.speed)
+          .selectIcon(false)
           .onClick(() => this.engine.setSpeed(speed))
       }, (speed: number) => `sp${speed}`)
     }
@@ -848,194 +749,48 @@ export struct AudioPlayerPage {
   @Builder
   infoSheet() {
     Column({ space: 12 }) {
-      Row() {
-        Text(this.editing ? '编辑音频信息' : '音频信息')
-          .fontSize(16)
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-        Blank()
-        if (!this.editing) {
-          Button('编辑')
-            .height(30)
-            .fontSize(13)
-            .backgroundColor($r('app.color.surface_card'))
-            .fontColor($r('app.color.brand'))
-            .onClick(() => this.beginEdit())
-        } else {
-          Button('取消')
-            .height(30)
-            .fontSize(13)
-            .backgroundColor($r('app.color.surface_card'))
-            .fontColor($r('app.color.text_secondary'))
-            .onClick(() => this.cancelEdit())
+      Text('音频信息')
+        .fontSize(16)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+
+      Scroll() {
+        Column({ space: 8 }) {
+          this.infoRow('标题', this.audioState.title.length > 0 ? this.audioState.title : this.param.name)
+          this.infoRow('艺术家', this.audioState.artist.length > 0 ? this.audioState.artist : '未知')
+          this.infoRow('专辑', this.audioState.album.length > 0 ? this.audioState.album : '未知')
+          if (this.audioState.albumArtist.length > 0) {
+            this.infoRow('专辑艺术家', this.audioState.albumArtist)
+          }
+          if (this.audioState.composer.length > 0) {
+            this.infoRow('作曲', this.audioState.composer)
+          }
+          if (this.audioState.genre.length > 0) {
+            this.infoRow('流派', this.audioState.genre)
+          }
+          if (this.audioState.date.length > 0) {
+            this.infoRow('年份', this.audioState.date)
+          }
+          if (this.audioState.comment.length > 0) {
+            this.infoRow('备注', this.audioState.comment)
+          }
+          this.infoRow('时长', Fmt.duration(this.audioState.durationMs))
+          this.infoRow('大小', Fmt.size(this.infoSize > 0 ? this.infoSize : this.param.size))
+          this.infoRow('格式', this.infoFormat.length > 0 ? this.infoFormat : '未知')
+          this.infoRow('路径', this.currentItemPath())
         }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
       }
+      .layoutWeight(1)
       .width('100%')
-
-      if (this.editing) {
-        Scroll() {
-          Column({ space: 10 }) {
-            Row({ space: 12 }) {
-              if (this.editCover !== null) {
-                Image(this.editCover)
-                  .width(64)
-                  .height(64)
-                  .borderRadius($r('app.float.radius_small'))
-                  .objectFit(ImageFit.Cover)
-              } else {
-                Column() {
-                  SymbolGlyph(Symbols.music())
-                    .fontSize(28)
-                    .fontColor([$r('app.color.brand')])
-                }
-                .width(64)
-                .height(64)
-                .borderRadius($r('app.float.radius_small'))
-                .backgroundColor($r('app.color.brand_soft'))
-                .justifyContent(FlexAlign.Center)
-              }
-              Button('更换封面')
-                .height(32)
-                .fontSize(13)
-                .backgroundColor($r('app.color.surface_card'))
-                .fontColor($r('app.color.text_primary'))
-                .onClick(() => {
-                  this.pickCover();
-                })
-            }
-            .width('100%')
-
-            this.editField({
-              label: '标题',
-              value: this.editTitle,
-              onChange: (value: string) => {
-                this.editTitle = value;
-              }
-            })
-            this.editField({
-              label: '艺术家',
-              value: this.editArtist,
-              onChange: (value: string) => {
-                this.editArtist = value;
-              }
-            })
-            this.editField({
-              label: '专辑',
-              value: this.editAlbum,
-              onChange: (value: string) => {
-                this.editAlbum = value;
-              }
-            })
-            this.editField({
-              label: '专辑艺术家',
-              value: this.editAlbumArtist,
-              onChange: (value: string) => {
-                this.editAlbumArtist = value;
-              }
-            })
-            this.editField({
-              label: '作曲',
-              value: this.editComposer,
-              onChange: (value: string) => {
-                this.editComposer = value;
-              }
-            })
-            this.editField({
-              label: '流派',
-              value: this.editGenre,
-              onChange: (value: string) => {
-                this.editGenre = value;
-              }
-            })
-            this.editField({
-              label: '年份',
-              value: this.editDate,
-              onChange: (value: string) => {
-                this.editDate = value;
-              }
-            })
-            this.editField({
-              label: '备注',
-              value: this.editComment,
-              onChange: (value: string) => {
-                this.editComment = value;
-              }
-            })
-
-            Button('保存')
-              .width('100%')
-              .height(38)
-              .backgroundColor($r('app.color.brand'))
-              .fontColor(Color.White)
-              .onClick(() => {
-                this.saveEdit();
-              })
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
-      } else {
-        Scroll() {
-          Column({ space: 8 }) {
-            this.infoRow('标题', this.audioState.title.length > 0 ? this.audioState.title : this.param.name)
-            this.infoRow('艺术家', this.audioState.artist.length > 0 ? this.audioState.artist : '未知')
-            this.infoRow('专辑', this.audioState.album.length > 0 ? this.audioState.album : '未知')
-            if (this.audioState.albumArtist.length > 0) {
-              this.infoRow('专辑艺术家', this.audioState.albumArtist)
-            }
-            if (this.audioState.composer.length > 0) {
-              this.infoRow('作曲', this.audioState.composer)
-            }
-            if (this.audioState.genre.length > 0) {
-              this.infoRow('流派', this.audioState.genre)
-            }
-            if (this.audioState.date.length > 0) {
-              this.infoRow('年份', this.audioState.date)
-            }
-            if (this.audioState.comment.length > 0) {
-              this.infoRow('备注', this.audioState.comment)
-            }
-            this.infoRow('时长', Fmt.duration(this.audioState.durationMs))
-            this.infoRow('大小', Fmt.size(this.infoSize > 0 ? this.infoSize : this.param.size))
-            this.infoRow('格式', this.infoFormat.length > 0 ? this.infoFormat : '未知')
-            this.infoRow('路径', this.currentItemPath())
-          }
-          .width('100%')
-          .alignItems(HorizontalAlign.Start)
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .align(Alignment.Top)
-        .scrollBar(BarState.Off)
-      }
+      .align(Alignment.Top)
+      .scrollBar(BarState.Off)
     }
     .width('100%')
     .height('100%')
     .padding(16)
-    .alignItems(HorizontalAlign.Start)
-  }
-
-  @Builder
-  editField($$: AudioEditField) {
-    Column({ space: 4 }) {
-      Text($$.label)
-        .fontSize(12)
-        .fontColor($r('app.color.text_secondary'))
-        .width('100%')
-      TextInput({ text: $$.value, placeholder: $$.label })
-        .height(38)
-        .fontSize(14)
-        .backgroundColor($r('app.color.surface_card'))
-        .borderRadius($r('app.float.radius_small'))
-        .onChange((input: string) => {
-          $$.onChange(input);
-        })
-    }
-    .width('100%')
     .alignItems(HorizontalAlign.Start)
   }
 
@@ -1054,9 +809,7 @@ export struct AudioPlayerPage {
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
-    .padding(12)
-    .backgroundColor($r('app.color.surface_card'))
-    .borderRadius($r('app.float.radius_small'))
+    .padding({ left: 4, right: 4, top: 8, bottom: 8 })
   }
 
   @Builder
