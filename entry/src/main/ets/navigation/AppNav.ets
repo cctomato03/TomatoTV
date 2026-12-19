@@ -34,6 +34,10 @@ export interface MediaParam {
   name: string;
   kind: PreviewKind;
   size: number;
+  /** 直接播放的网络流地址（流媒体 / IPTV），非空时忽略存储库 */
+  streamUrl?: string;
+  /** IPTV 等场景：隐藏底部播放工具栏，只保留画面 */
+  hideToolbar?: boolean;
 }
 
 export interface DocParam {

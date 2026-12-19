@@ -107,7 +107,12 @@ export struct BrowsePage {
     this.permissionRequired = false;
     try {
       const list: FileEntry[] = await this.container.repository!.list(source, path);
-      this.entries = FileSorter.sort(list, this.sortMode);
+      // 存储库只展示音频、视频、图片；目录保留用于继续浏览
+      const visible: FileEntry[] = list.filter((entry: FileEntry): boolean => {
+        return entry.isDirectory || entry.kind === PreviewKind.AUDIO ||
+          entry.kind === PreviewKind.VIDEO || entry.kind === PreviewKind.IMAGE;
+      });
+      this.entries = FileSorter.sort(visible, this.sortMode);
       this.currentPath = path;
       if (keepOld) {
         promptAction.showToast({ message: '已刷新' });

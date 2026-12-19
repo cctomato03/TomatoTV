@@ -15,6 +15,7 @@ import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 /** 音频播放页（规范 §7.11）：当前目录播放列表、封面、歌词、后台播放 */
 @Component
@@ -50,6 +51,7 @@ export struct AudioPlayerPage {
 
   aboutToAppear(): void {
     WindowTheme.light();
+    SafeArea.enterPlayerImmersive();
     // 播放模式持久化：进入页面沿用上次选择的模式
     this.playMode = this.container.settings().playMode;
     this.engine.onChange((state: AudioState) => {
@@ -80,6 +82,7 @@ export struct AudioPlayerPage {
 
   aboutToDisappear(): void {
     WindowTheme.light();
+    SafeArea.exitPlayerImmersive();
     this.stopBackgroundPlayback();
     this.engine.release();
   }

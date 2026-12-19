@@ -1,11 +1,7 @@
 import { promptAction } from '@kit.ArkUI';
 import { AppContainer } from '../../app/AppContainer';
-import { SettingsValidation, ViewMode } from '../../model/AppSettings';
-import { SortMode } from '../../model/FileEntry';
 import { BusKeys, EventBus } from '../../utils/EventBus';
-import { Routes } from '../../navigation/AppNav';
-import { Symbols } from '../../components/Symbols';
-import { Layout } from '../../utils/Breakpoint';
+import { CachePage } from '../cache/CachePage';
 import { WindowTheme } from '../../utils/WindowTheme';
 
 const APP_VERSION: string = '1.0.0';
@@ -13,77 +9,42 @@ const APP_VERSION: string = '1.0.0';
 /** 设置（规范 §7.13） */
 @Component
 export struct SettingsPage {
-  stack: NavPathStack = new NavPathStack();
-  @State viewMode: ViewMode = 'list';
-  @State sortMode: SortMode = 'nameAsc';
   @State forceTvLayout: boolean = false;
   @State cacheLimitMb: number = 512;
+  @State epgUrl: string = '';
+  @State iptvUrl: string = '';
   private container: AppContainer = AppContainer.get();
 
   aboutToAppear(): void {
     WindowTheme.light();
     const settings = this.container.settings();
-    this.viewMode = settings.viewMode;
-    this.sortMode = settings.sortMode;
     this.forceTvLayout = settings.forceTvLayout;
     this.cacheLimitMb = settings.cacheLimitMb;
+    this.epgUrl = settings.epgUrl;
+    this.iptvUrl = settings.iptvUrl;
+  }
+
+  private saveEpgUrl(): void {
+    this.container.settingsStore.setEpgUrl(this.epgUrl);
+    EventBus.emit(BusKeys.SETTINGS_CHANGED);
+    promptAction.showToast({ message: 'EPG 地址已保存' });
+  }
+
+  private saveIptvUrl(): void {
+    const url: string = this.iptvUrl.trim();
+    if (url.length === 0) {
+      promptAction.showToast({ message: '请输入 IPTV 播放列表链接' });
+      return;
+    }
+    this.container.settingsStore.setIptvUrl(url);
+    this.iptvUrl = url;
+    EventBus.emit(BusKeys.SETTINGS_CHANGED);
+    promptAction.showToast({ message: 'IPTV 源已保存并开始解析' });
   }
 
   build() {
-    NavDestination() {
-      Scroll() {
-        Column({ space: 20 }) {
-          this.section('浏览')
-          this.rowText('默认视图', this.viewMode === 'list' ? '列表' : '网格')
-          Row({ space: 8 }) {
-            Text('视图模式')
-              .fontSize(15)
-              .fontColor($r('app.color.text_primary'))
-              .layoutWeight(1)
-            Row({ space: 8 }) {
-              Text('列表')
-                .fontSize(13)
-                .fontColor(this.viewMode === 'list' ? Color.White : $r('app.color.text_primary'))
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .backgroundColor(this.viewMode === 'list' ? $r('app.color.brand') : $r('app.color.surface'))
-                .borderRadius(14)
-                .focusable(true)
-                .onClick(() => {
-                  this.viewMode = 'list';
-                  this.container.settingsStore.setViewMode('list');
-                  EventBus.emit(BusKeys.SETTINGS_CHANGED);
-                })
-              Text('网格')
-                .fontSize(13)
-                .fontColor(this.viewMode === 'grid' ? Color.White : $r('app.color.text_primary'))
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .backgroundColor(this.viewMode === 'grid' ? $r('app.color.brand') : $r('app.color.surface'))
-                .borderRadius(14)
-                .focusable(true)
-                .onClick(() => {
-                  this.viewMode = 'grid';
-                  this.container.settingsStore.setViewMode('grid');
-                  EventBus.emit(BusKeys.SETTINGS_CHANGED);
-                })
-            }
-          }
-          .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_small'))
-
-          Select([{ value: '名称升序' }, { value: '名称降序' }, { value: '大小升序' }, { value: '大小降序' },
-            { value: '时间升序' }, { value: '时间降序' }])
-            .selected(this.sortIndex())
-            .value(SettingsValidation.sortLabel(this.sortMode))
-            .width('100%')
-            .onSelect((index: number) => {
-              const mode: SortMode = SettingsPage.sortAt(index);
-              this.sortMode = mode;
-              this.container.settingsStore.setSortMode(mode);
-              EventBus.emit(BusKeys.SETTINGS_CHANGED);
-            })
-
+    Scroll() {
+      Column({ space: 20 }) {
           this.section('大屏与智慧屏')
           Row({ space: 12 }) {
             Column({ space: 2 }) {
@@ -109,7 +70,67 @@ export struct SettingsPage {
           .backgroundColor($r('app.color.surface_card'))
           .borderRadius($r('app.float.radius_small'))
 
-          this.section('缓存')
+          this.section('IPTV')
+          Column({ space: 8 }) {
+            Text('IPTV 播放列表链接')
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .width('100%')
+            TextInput({ text: this.iptvUrl, placeholder: 'https://example.com/playlist.m3u' })
+              .height(42)
+              .fontSize(13)
+              .backgroundColor($r('app.color.surface'))
+              .borderRadius($r('app.float.radius_small'))
+              .onChange((value: string) => {
+                this.iptvUrl = value;
+              })
+              .onSubmit(() => this.saveIptvUrl())
+            Row({ space: 8 }) {
+              Button('添加并解析')
+                .type(ButtonType.Capsule)
+                .height(38)
+                .backgroundColor($r('app.color.brand'))
+                .fontColor(Color.White)
+                .onClick(() => this.saveIptvUrl())
+            }
+            .width('100%')
+            .justifyContent(FlexAlign.End)
+            Text('支持 m3u / m3u8 / txt，保存后 IPTV 页面会按分类展示频道。')
+              .fontSize(12)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+
+            Divider()
+              .color($r('app.color.surface'))
+
+            Text('EPG 地址')
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .width('100%')
+            TextInput({ text: this.epgUrl, placeholder: 'https://example.com/epg.xml' })
+              .height(42)
+              .fontSize(13)
+              .backgroundColor($r('app.color.surface'))
+              .borderRadius($r('app.float.radius_small'))
+              .onChange((value: string) => {
+                this.epgUrl = value;
+              })
+              .onSubmit(() => this.saveEpgUrl())
+              .onBlur(() => this.saveEpgUrl())
+            Text('用于解析 XMLTV 电子节目单中的频道台标，IPTV 卡片会优先使用播放列表中的台标，缺失时从 EPG 匹配。')
+              .fontSize(12)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+          }
+          .width('100%')
+          .padding(12)
+          .backgroundColor($r('app.color.surface_card'))
+          .borderRadius($r('app.float.radius_small'))
+          .alignItems(HorizontalAlign.Start)
+
+          this.section('存储')
+          CachePage()
+
           Row({ space: 12 }) {
             Column({ space: 2 }) {
               Text(`缓存上限 ${this.cacheLimitMb} MB`)
@@ -121,15 +142,6 @@ export struct SettingsPage {
             }
             .alignItems(HorizontalAlign.Start)
             .layoutWeight(1)
-            Button('管理')
-              .type(ButtonType.Capsule)
-              .height(36)
-              .backgroundColor($r('app.color.brand_soft'))
-              .fontColor($r('app.color.brand'))
-              .focusable(true)
-              .onClick(() => {
-                this.stack.pushPathByName(Routes.CACHE, '');
-              })
           }
           .width('100%')
           .padding(12)
@@ -177,9 +189,7 @@ export struct SettingsPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
-    }
-    .title('设置')
-    .backgroundColor($r('app.color.surface'))
+      .backgroundColor($r('app.color.surface'))
   }
 
   @Builder
@@ -190,38 +200,4 @@ export struct SettingsPage {
       .width('100%')
   }
 
-  @Builder
-  rowText(label: string, value: string) {
-    Row() {
-      Text(label)
-        .fontSize(15)
-        .fontColor($r('app.color.text_primary'))
-        .layoutWeight(1)
-      Text(value)
-        .fontSize(13)
-        .fontColor($r('app.color.text_secondary'))
-    }
-    .width('100%')
-    .padding(12)
-    .backgroundColor($r('app.color.surface_card'))
-    .borderRadius($r('app.float.radius_small'))
-  }
-
-  private sortIndex(): number {
-    const modes: SortMode[] = ['nameAsc', 'nameDesc', 'sizeAsc', 'sizeDesc', 'dateAsc', 'dateDesc'];
-    for (let i = 0; i < modes.length; i++) {
-      if (modes[i] === this.sortMode) {
-        return i;
-      }
-    }
-    return 0;
-  }
-
-  private static sortAt(index: number): SortMode {
-    const modes: SortMode[] = ['nameAsc', 'nameDesc', 'sizeAsc', 'sizeDesc', 'dateAsc', 'dateDesc'];
-    if (index < 0 || index >= modes.length) {
-      return 'nameAsc';
-    }
-    return modes[index];
-  }
 }

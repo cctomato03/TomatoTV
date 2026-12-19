@@ -1,0 +1,224 @@
+import { promptAction } from '@kit.ArkUI';
+import { AppContainer } from '../../app/AppContainer';
+import { StreamHistoryStore, StreamLink } from '../../data/store/StreamHistoryStore';
+import { Breakpoint } from '../../utils/Breakpoint';
+import { MediaParam, Routes } from '../../navigation/AppNav';
+import { PreviewKind } from '../../model/FileKinds';
+import { Symbols } from '../../components/Symbols';
+import { IptvParser } from '../../utils/IptvParser';
+import { WindowTheme } from '../../utils/WindowTheme';
+
+/** 流媒体（规范扩展）：输入网络流地址后跳转视频播放页 */
+@Component
+export struct MediaStreamPage {
+  stack: NavPathStack = new NavPathStack();
+  @Prop breakpoint: Breakpoint = Breakpoint.SM;
+  @State url: string = '';
+  @State focused: boolean = false;
+  @State history: StreamLink[] = [];
+
+  private container: AppContainer = AppContainer.get();
+  private historyStore: StreamHistoryStore = new StreamHistoryStore();
+
+  aboutToAppear(): void {
+    WindowTheme.light();
+    const context = this.container.context();
+    if (context !== null) {
+      this.historyStore.init(context);
+    }
+    this.history = this.historyStore.list();
+  }
+
+  private openUrl(): void {
+    this.playUrl(this.url.trim(), true);
+  }
+
+  private playUrl(target: string, remember: boolean): void {
+    if (target.length === 0) {
+      promptAction.showToast({ message: '请输入流媒体地址' });
+      return;
+    }
+    if (!IptvParser.isUrl(target)) {
+      promptAction.showToast({ message: '地址格式不正确，请以 http(s)/rtsp/rtmp 等开头' });
+      return;
+    }
+    const name: string = MediaStreamPage.nameOf(target);
+    if (remember) {
+      this.historyStore.add(name, target);
+      this.history = this.historyStore.list();
+    }
+    const param: MediaParam = {
+      sourceId: '',
+      path: target,
+      name: name,
+      kind: PreviewKind.VIDEO,
+      size: 0,
+      streamUrl: target
+    };
+    this.stack.pushPathByName(Routes.VIDEO, param);
+  }
+
+  private removeHistory(url: string): void {
+    this.historyStore.remove(url);
+    this.history = this.historyStore.list();
+  }
+
+  private static nameOf(url: string): string {
+    let clean: string = url;
+    const query: number = clean.indexOf('?');
+    if (query >= 0) {
+      clean = clean.substring(0, query);
+    }
+    const slash: number = clean.lastIndexOf('/');
+    let name: string = slash >= 0 ? clean.substring(slash + 1) : clean;
+    if (name.length === 0) {
+      name = '流媒体';
+    }
+    try {
+      name = decodeURIComponent(name);
+    } catch (err) {
+      // 保留原始名称
+    }
+    return name;
+  }
+
+  build() {
+    Scroll() {
+      Column() {
+        Column() {
+          Row({ space: 8 }) {
+            Column({ space: 2 }) {
+              Text('流媒体')
+                .fontSize(28)
+                .fontWeight(FontWeight.Bold)
+                .fontColor($r('app.color.text_primary'))
+              Text('输入网络流地址，直接打开视频播放')
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            Blank()
+          }
+          .width('100%')
+          .padding({ top: 16, bottom: 20 })
+
+          Column({ space: 12 }) {
+            Row({ space: 8 }) {
+              SymbolGlyph(Symbols.link())
+                .fontSize(18)
+                .fontColor([$r('app.color.text_secondary')])
+              TextInput({ text: this.url, placeholder: 'https://example.com/live.m3u8' })
+                .layoutWeight(1)
+                .height(44)
+                .fontSize(14)
+                .backgroundColor(Color.Transparent)
+                .onChange((value: string) => {
+                  this.url = value;
+                })
+                .onSubmit(() => {
+                  this.openUrl();
+                })
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12 })
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius($r('app.float.radius_small'))
+            .border({
+              width: 1,
+              color: this.focused ? $r('app.color.brand') : Color.Transparent
+            })
+            .onFocus(() => {
+              this.focused = true;
+            })
+            .onBlur(() => {
+              this.focused = false;
+            })
+
+            Button('打开链接')
+              .type(ButtonType.Capsule)
+              .height(46)
+              .width('100%')
+              .backgroundColor($r('app.color.brand'))
+              .fontColor(Color.White)
+              .focusable(true)
+              .enabled(this.url.trim().length > 0)
+              .onClick(() => this.openUrl())
+          }
+          .width('100%')
+          .padding(16)
+          .backgroundColor($r('app.color.surface_card'))
+          .borderRadius($r('app.float.radius_card'))
+
+          Text('支持 HTTP(S)、RTSP、RTMP、UDP 等常见流媒体地址。')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .padding({ top: 12 })
+
+          if (this.history.length > 0) {
+            Column({ space: 8 }) {
+              Text('最近链接')
+                .fontSize(13)
+                .fontColor($r('app.color.text_secondary'))
+                .width('100%')
+                .padding({ top: 16 })
+
+              ForEach(this.history, (item: StreamLink, index: number) => {
+                Row({ space: 8 }) {
+                  Column({ space: 2 }) {
+                    Text(item.name)
+                      .fontSize(14)
+                      .fontColor($r('app.color.text_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                    Text(item.url)
+                      .fontSize(11)
+                      .fontColor($r('app.color.text_secondary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .width('100%')
+                  }
+                  .layoutWeight(1)
+                  .alignItems(HorizontalAlign.Start)
+                  .onClick(() => {
+                    // 仅回填到输入框，由用户确认或编辑后再点击“打开链接”
+                    this.url = item.url;
+                  })
+
+                  Button({ type: ButtonType.Circle }) {
+                    SymbolGlyph(Symbols.trash())
+                      .fontSize(18)
+                      .fontColor([$r('app.color.text_secondary')])
+                  }
+                  .width(36)
+                  .height(36)
+                  .backgroundColor(Color.Transparent)
+                  .onClick(() => this.removeHistory(item.url))
+                  .accessibilityText('删除链接')
+                }
+                .width('100%')
+                .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+                .backgroundColor($r('app.color.surface_card'))
+                .borderRadius($r('app.float.radius_small'))
+              }, (item: StreamLink, index: number) => `${item.url}_${index}`)
+            }
+            .width('100%')
+          }
+        }
+        .width('100%')
+        .constraintSize({ maxWidth: this.breakpoint === Breakpoint.SM ? '100%' : 720 })
+        .padding({ left: 16, right: 16, bottom: 20 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .alignItems(HorizontalAlign.Center)
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.Top)
+    .scrollBar(BarState.Off)
+    .backgroundColor($r('app.color.surface'))
+  }
+
+}

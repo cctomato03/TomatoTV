@@ -68,6 +68,16 @@ export class SettingsStore {
     this.persist();
   }
 
+  setEpgUrl(url: string): void {
+    this.current.epgUrl = url.trim();
+    this.persist();
+  }
+
+  setIptvUrl(url: string): void {
+    this.current.iptvUrl = url.trim();
+    this.persist();
+  }
+
   private persist(): void {
     if (this.prefs === null) {
       return;

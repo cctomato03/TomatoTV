@@ -5,7 +5,6 @@ import { Breakpoint, Layout } from '../../utils/Breakpoint';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { BrowseParam, Routes, SourceEditParam } from '../../navigation/AppNav';
 import { SourceCard } from '../../components/SourceCard';
-import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 
@@ -53,10 +52,6 @@ export struct HomePage {
   private addSource(): void {
     const param: SourceEditParam = { sourceId: '', initialType: SourceType.WEBDAV, isNew: true };
     this.stack.pushPathByName(Routes.SOURCE_EDIT, param);
-  }
-
-  private openSettings(): void {
-    this.stack.pushPathByName(Routes.SETTINGS, '');
   }
 
   private confirmDelete(source: FileSource): void {
@@ -137,18 +132,6 @@ export struct HomePage {
         .alignItems(HorizontalAlign.Start)
 
         Blank()
-
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(Symbols.settings())
-            .fontSize(20)
-            .fontColor([$r('app.color.text_primary')])
-        }
-        .width(44)
-        .height(44)
-        .backgroundColor($r('app.color.surface_card'))
-        .focusable(true)
-        .onClick(() => this.openSettings())
-        .accessibilityText('设置')
       }
       .width('100%')
       .padding({ left: 16, right: 16, top: 12, bottom: 12 })

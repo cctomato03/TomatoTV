@@ -4,6 +4,8 @@ const KEY_TOP: string = 'safeAreaTop';
 const KEY_BOTTOM: string = 'safeAreaBottom';
 /** 视频全屏播放期间置为 true：Navigation 不再应用安全区 padding，避免状态栏显隐导致画面重排 */
 const KEY_VIDEO_FULLSCREEN: string = 'videoFullscreenActive';
+/** 播放器页面（视频/音频）全屏期间隐藏底部 TabBar */
+const KEY_PLAYER_IMMERSIVE: string = 'playerImmersiveActive';
 
 /**
  * 全局沉浸式布局下的安全区（状态栏/导航条）避让高度。
@@ -18,6 +20,17 @@ export class SafeArea {
   static readonly KEY_TOP: string = KEY_TOP;
   static readonly KEY_BOTTOM: string = KEY_BOTTOM;
   static readonly KEY_VIDEO_FULLSCREEN: string = KEY_VIDEO_FULLSCREEN;
+  static readonly KEY_PLAYER_IMMERSIVE: string = KEY_PLAYER_IMMERSIVE;
+
+  /** 进入播放器页面：隐藏底部 TabBar，避免遮挡播放控件 */
+  static enterPlayerImmersive(): void {
+    AppStorage.setOrCreate<boolean>(KEY_PLAYER_IMMERSIVE, true);
+  }
+
+  /** 退出播放器页面：恢复底部 TabBar */
+  static exitPlayerImmersive(): void {
+    AppStorage.setOrCreate<boolean>(KEY_PLAYER_IMMERSIVE, false);
+  }
 
   /** 进入全屏播放：暂停 Navigation 的安全区 padding，画面铺满窗口 */
   static enterVideoFullscreen(): void {

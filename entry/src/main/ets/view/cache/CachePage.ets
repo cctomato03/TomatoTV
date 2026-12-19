@@ -63,46 +63,40 @@ export struct CachePage {
   }
 
   build() {
-    NavDestination() {
-      Column({ space: 16 }) {
-        Column({ space: 6 }) {
-          Text(`${this.fileCount}`)
-            .fontSize(40)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Text('个缓存文件')
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-          Text(`占用 ${Fmt.size(this.totalBytes)}`)
-            .fontSize(14)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .width('100%')
-        .padding(24)
-        .backgroundColor($r('app.color.surface_card'))
-        .borderRadius($r('app.float.radius_card'))
-
-        Button(this.busy ? '清理中…' : '清理全部缓存')
-          .type(ButtonType.Capsule)
-          .height(46)
-          .width('100%')
-          .backgroundColor($r('app.color.brand'))
-          .fontColor(Color.White)
-          .enabled(!this.busy)
-          .focusable(true)
-          .onClick(() => this.clearAll())
-
-        Text('缓存只写入应用私有目录，清理后远程文件会在下次打开时重新加载。')
-          .fontSize(12)
+    Column({ space: 16 }) {
+      Column({ space: 6 }) {
+        Text(`${this.fileCount}`)
+          .fontSize(40)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+        Text('个缓存文件')
+          .fontSize(14)
           .fontColor($r('app.color.text_secondary'))
-          .width('100%')
+        Text(`占用 ${Fmt.size(this.totalBytes)}`)
+          .fontSize(14)
+          .fontColor($r('app.color.text_secondary'))
       }
       .width('100%')
-      .height('100%')
-      .padding(16)
-      .alignItems(HorizontalAlign.Start)
+      .padding(24)
+      .backgroundColor($r('app.color.surface_card'))
+      .borderRadius($r('app.float.radius_card'))
+
+      Button(this.busy ? '清理中…' : '清理全部缓存')
+        .type(ButtonType.Capsule)
+        .height(46)
+        .width('100%')
+        .backgroundColor($r('app.color.brand'))
+        .fontColor(Color.White)
+        .enabled(!this.busy)
+        .focusable(true)
+        .onClick(() => this.clearAll())
+
+      Text('缓存只写入应用私有目录，清理后远程文件会在下次打开时重新加载。')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
     }
-    .title('缓存')
-    .backgroundColor($r('app.color.surface'))
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 }

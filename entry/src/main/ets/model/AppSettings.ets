@@ -9,6 +9,10 @@ export interface AppSettings {
   cacheLimitMb: number;
   /** 音频播放模式：list / single / shuffle */
   playMode: string;
+  /** IPTV EPG（XMLTV）地址，用于频道台标 */
+  epgUrl: string;
+  /** IPTV 播放列表地址（最近一次添加，设置页输入框回显） */
+  iptvUrl: string;
 }
 
 export class SettingsDefaults {
@@ -18,7 +22,9 @@ export class SettingsDefaults {
       sortMode: 'nameAsc',
       forceTvLayout: false,
       cacheLimitMb: 512,
-      playMode: 'list'
+      playMode: 'list',
+      epgUrl: '',
+      iptvUrl: ''
     };
   }
 }
@@ -32,6 +38,8 @@ export class SettingsValidation {
     const limit: number = Number(value.cacheLimitMb);
     out.cacheLimitMb = Number.isFinite(limit) && limit >= 64 ? Math.floor(limit) : 512;
     out.playMode = SettingsValidation.validPlayMode(value.playMode);
+    out.epgUrl = value.epgUrl !== undefined && typeof value.epgUrl === 'string' ? value.epgUrl : '';
+    out.iptvUrl = value.iptvUrl !== undefined && typeof value.iptvUrl === 'string' ? value.iptvUrl : '';
     return out;
   }
 

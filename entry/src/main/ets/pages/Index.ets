@@ -1,39 +1,90 @@
+import { uiMaterial } from '@kit.ArkUI';
 import { Breakpoint, Layout } from '../utils/Breakpoint';
 import { BusKeys, EventBus } from '../utils/EventBus';
 import { AppContainer } from '../app/AppContainer';
 import { BrowseParam, DocParam, MediaParam, Routes, SourceEditParam } from '../navigation/AppNav';
 import { HomePage } from '../view/home/HomePage';
+import { MediaStreamPage } from '../view/stream/MediaStreamPage';
+import { IptvPage } from '../view/iptv/IptvPage';
+import { SettingsPage } from '../view/settings/SettingsPage';
 import { BrowsePage } from '../view/browse/BrowsePage';
 import { SourceEditPage } from '../view/source/SourceEditPage';
-import { SettingsPage } from '../view/settings/SettingsPage';
-import { CachePage } from '../view/cache/CachePage';
 import { TextPreviewPage } from '../view/preview/TextPreviewPage';
 import { DocPreviewPage } from '../view/preview/DocPreviewPage';
 import { FileInfoPage } from '../view/preview/FileInfoPage';
 import { ImageViewerPage } from '../view/image/ImageViewerPage';
 import { VideoPlayerPage } from '../view/video/VideoPlayerPage';
 import { AudioPlayerPage } from '../view/audio/AudioPlayerPage';
+import { Symbols } from '../components/Symbols';
 import { Logger } from '../utils/Logger';
 import { SafeArea } from '../utils/SafeArea';
+
+interface TabBarItemConfig {
+  index: number;
+  title: string;
+  icon: Resource;
+  selected: boolean;
+}
 
 @Entry
 @Component
 struct Index {
-  private stack: NavPathStack = new NavPathStack();
+  private libStack: NavPathStack = new NavPathStack();
+  private streamStack: NavPathStack = new NavPathStack();
+  private iptvStack: NavPathStack = new NavPathStack();
+  @State currentTab: number = 0;
+  /** 当前 Tab 是否已进入二级页面（有 Navigation 目的地） */
+  @State secondaryPage: boolean = false;
   @State breakpoint: Breakpoint = Breakpoint.SM;
   @State forceTv: boolean = false;
   /** 沉浸式全屏下，状态栏/导航条避让高度（px，来自 AppStorage；使用时转 vp） */
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_BOTTOM) safeBottomPx: number = 0;
-  /** 视频全屏播放期间不使用 Navigation 的安全区 padding，画面直接铺满窗口 */
+  /** 视频全屏播放期间不使用安全区 padding，画面直接铺满窗口 */
   @StorageLink(SafeArea.KEY_VIDEO_FULLSCREEN) videoFullscreen: boolean = false;
+  /** 播放器页面全屏期间隐藏底部 TabBar */
+  @StorageLink(SafeArea.KEY_PLAYER_IMMERSIVE) playerImmersive: boolean = false;
   private onSettingsChanged: () => void = () => {
     this.applySettings();
   };
 
   aboutToAppear(): void {
     this.applySettings();
+    this.configureStack(this.libStack);
+    this.configureStack(this.streamStack);
+    this.configureStack(this.iptvStack);
     EventBus.on(BusKeys.SETTINGS_CHANGED, this.onSettingsChanged);
+  }
+
+  /** 监听各 Tab 的路由栈：进入二级页面立即隐藏 TabBar */
+  private configureStack(stack: NavPathStack): void {
+    stack.setInterception({
+      willShow: (from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar,
+        operation: NavigationOperation, isAnimated: boolean): void => {
+        if (operation === NavigationOperation.PUSH || operation === NavigationOperation.REPLACE) {
+          this.secondaryPage = true;
+        } else {
+          this.refreshSecondary(stack);
+        }
+      },
+      didShow: (from: NavDestinationContext | NavBar, to: NavDestinationContext | NavBar,
+        operation: NavigationOperation, isAnimated: boolean): void => {
+        this.refreshSecondary(stack);
+      }
+    });
+  }
+
+  private refreshSecondary(stack: NavPathStack): void {
+    this.secondaryPage = stack.size() > 0;
+  }
+
+  private barHidden(): boolean {
+    if (this.playerImmersive) {
+      return true;
+    }
+    // 存储库在宽屏使用 Split：右侧详情仍保留 TabBar，方便随时切换到其他模块
+    const splitLibrary: boolean = this.currentTab === 0 && Layout.useSplit(this.breakpoint);
+    return this.secondaryPage && !splitLibrary;
   }
 
   aboutToDisappear(): void {
@@ -49,22 +100,133 @@ struct Index {
     }
   }
 
-  build() {
-    Navigation(this.stack) {
-      HomePage({ stack: this.stack, breakpoint: this.breakpoint })
+  private navMode(): NavigationMode {
+    if (this.playerImmersive) {
+      return NavigationMode.Stack;
     }
-    .navDestination(this.pageMap)
-    .mode(Layout.useSplit(this.breakpoint) ? NavigationMode.Split : NavigationMode.Stack)
-    .hideTitleBar(true)
-    .navBarWidth(this.breakpoint === Breakpoint.TV ? 320 : 300)
+    return Layout.useSplit(this.breakpoint) ? NavigationMode.Split : NavigationMode.Stack;
+  }
+
+  private contentBottomPad(): number {
+    return this.barHidden() ? 0 : 72;
+  }
+
+  private navWidth(): number {
+    return this.breakpoint === Breakpoint.TV ? 320 : 300;
+  }
+
+  private floatingTabStyle(): FloatingTabBarStyle | undefined {
+    if (this.barHidden()) {
+      return undefined;
+    }
+    return {
+      barBottomMargin: 8,
+      systemMaterial: new uiMaterial.ImmersiveMaterial({})
+    };
+  }
+
+  @Builder
+  tabBarItem($$: TabBarItemConfig) {
+    Column({ space: 2 }) {
+      SymbolGlyph($$.icon)
+        .fontSize(22)
+        .fontColor([$$.selected ? $r('app.color.brand') : $r('app.color.text_secondary')])
+      Text($$.title)
+        .fontSize(10)
+        .fontColor($$.selected ? $r('app.color.brand') : $r('app.color.text_secondary'))
+    }
     .width('100%')
     .height('100%')
+    .justifyContent(FlexAlign.Center)
+  }
+
+  build() {
+    Tabs({ barPosition: BarPosition.End }) {
+      TabContent() {
+        Navigation(this.libStack) {
+          HomePage({ stack: this.libStack, breakpoint: this.breakpoint })
+        }
+        .navDestination(this.libPageMap)
+        .mode(this.navMode())
+        .hideTitleBar(true)
+        .navBarWidth(this.navWidth())
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.surface'))
+        .padding({ bottom: this.contentBottomPad() })
+      }
+      .tabBar(this.tabBarItem({ index: 0, title: '存储库', icon: Symbols.storage(), selected: this.currentTab === 0 }))
+
+      TabContent() {
+        Navigation(this.streamStack) {
+          MediaStreamPage({ stack: this.streamStack, breakpoint: this.breakpoint })
+        }
+        .navDestination(this.streamPageMap)
+        .mode(NavigationMode.Stack)
+        .hideTitleBar(true)
+        .navBarWidth(this.navWidth())
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.surface'))
+        .padding({ bottom: this.contentBottomPad() })
+      }
+      .tabBar(this.tabBarItem({ index: 1, title: '流媒体', icon: Symbols.stream(), selected: this.currentTab === 1 }))
+
+      TabContent() {
+        Navigation(this.iptvStack) {
+          IptvPage({ stack: this.iptvStack, breakpoint: this.breakpoint })
+        }
+        .navDestination(this.iptvPageMap)
+        .mode(NavigationMode.Stack)
+        .hideTitleBar(true)
+        .navBarWidth(this.navWidth())
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.surface'))
+        .padding({ bottom: this.contentBottomPad() })
+      }
+      .tabBar(this.tabBarItem({ index: 2, title: 'IPTV', icon: Symbols.tv(), selected: this.currentTab === 2 }))
+
+      TabContent() {
+        Column() {
+          SettingsPage()
+        }
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.surface'))
+        .padding({ bottom: this.contentBottomPad() })
+      }
+      .tabBar(this.tabBarItem({ index: 3, title: '设置', icon: Symbols.settings(), selected: this.currentTab === 3 }))
+    }
+    .barPosition(BarPosition.End)
+    .barMode(BarMode.Fixed)
+    .barOverlap(true)
+    .barHeight(this.barHidden() ? 0 : 56)
+    .barFloatingStyle(this.floatingTabStyle())
+    .barBackgroundColor('#14FFFFFF')
+    .barBackgroundBlurStyle(BlurStyle.Thin)
+    .systemMaterial(new uiMaterial.ImmersiveMaterial({}))
+    .scrollable(!this.barHidden())
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.surface'))
     .padding({
       top: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeTopPx),
       bottom: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeBottomPx)
     })
-    .backgroundColor($r('app.color.surface'))
-    .onAreaChange((oldValue: Area, newValue: Area) => {
+    .onChange((index: number) => {
+      this.currentTab = index;
+      if (index === 1) {
+        this.refreshSecondary(this.streamStack);
+      } else if (index === 2) {
+        this.refreshSecondary(this.iptvStack);
+      } else if (index === 0) {
+        this.refreshSecondary(this.libStack);
+      } else {
+        this.secondaryPage = false;
+      }
+    })
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
       const width: number = Number(newValue.width);
       if (Number.isFinite(width) && width > 0) {
         this.breakpoint = Layout.ofWidth(width, this.forceTv);
@@ -73,27 +235,39 @@ struct Index {
   }
 
   @Builder
-  pageMap(name: string, param: object) {
+  libPageMap(name: string, param: object) {
+    this.pageMapFor(this.libStack, name, param)
+  }
+
+  @Builder
+  streamPageMap(name: string, param: object) {
+    this.pageMapFor(this.streamStack, name, param)
+  }
+
+  @Builder
+  iptvPageMap(name: string, param: object) {
+    this.pageMapFor(this.iptvStack, name, param)
+  }
+
+  @Builder
+  pageMapFor(stack: NavPathStack, name: string, param: object) {
     if (name === Routes.BROWSE) {
-      BrowsePage({ stack: this.stack, param: param as BrowseParam, breakpoint: this.breakpoint })
+      BrowsePage({ stack: stack, param: param as BrowseParam, breakpoint: this.breakpoint })
     } else if (name === Routes.SOURCE_EDIT) {
-      SourceEditPage({ stack: this.stack, param: param as SourceEditParam })
-    } else if (name === Routes.SETTINGS) {
-      SettingsPage({ stack: this.stack })
-    } else if (name === Routes.CACHE) {
-      CachePage()
+      SourceEditPage({ stack: stack, param: param as SourceEditParam })
     } else if (name === Routes.TEXT_PREVIEW) {
-      TextPreviewPage({ stack: this.stack, param: param as DocParam })
+      TextPreviewPage({ stack: stack, param: param as DocParam })
     } else if (name === Routes.DOC_PREVIEW) {
-      DocPreviewPage({ stack: this.stack, param: param as DocParam })
+      DocPreviewPage({ stack: stack, param: param as DocParam })
     } else if (name === Routes.FILE_INFO) {
-      FileInfoPage({ stack: this.stack, param: param as DocParam })
+      FileInfoPage({ stack: stack, param: param as DocParam })
     } else if (name === Routes.IMAGE_VIEWER) {
-      ImageViewerPage({ stack: this.stack, param: param as MediaParam })
+      ImageViewerPage({ stack: stack, param: param as MediaParam })
     } else if (name === Routes.VIDEO) {
-      VideoPlayerPage({ stack: this.stack, param: param as MediaParam })
+      VideoPlayerPage({ stack: stack, param: param as MediaParam })
     } else if (name === Routes.AUDIO) {
-      AudioPlayerPage({ stack: this.stack, param: param as MediaParam })
+      AudioPlayerPage({ stack: stack, param: param as MediaParam })
     }
   }
+
 }

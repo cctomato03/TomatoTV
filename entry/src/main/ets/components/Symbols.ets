@@ -71,6 +71,21 @@ export class Symbols {
     return $r('sys.symbol.square_grid_2x2');
   }
 
+  /** 存储库 */
+  static storage(): Resource {
+    return $r('sys.symbol.folder');
+  }
+
+  /** 流媒体 */
+  static stream(): Resource {
+    return $r('sys.symbol.dot_radiowaves');
+  }
+
+  /** IPTV */
+  static tv(): Resource {
+    return $r('sys.symbol.TV_tv');
+  }
+
   static list(): Resource {
     return $r('sys.symbol.list_bullet');
   }

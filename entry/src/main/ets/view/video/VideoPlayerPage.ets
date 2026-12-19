@@ -188,6 +188,7 @@ export struct VideoPlayerPage {
   aboutToAppear(): void {
     this.currentName = this.param.name;
     this.currentPath = this.param.path;
+    SafeArea.enterPlayerImmersive();
     this.mpvEngine.onChange((state: VideoState) => {
       this.applyState(state);
     });
@@ -290,6 +291,10 @@ export struct VideoPlayerPage {
 
   /** 视频自然播放结束：切到同目录列表的下一部（列表循环） */
   private handleVideoCompleted(): void {
+    // 网络流没有同目录列表，播完即停止
+    if (this.param.streamUrl !== undefined && this.param.streamUrl.length > 0) {
+      return;
+    }
     if (this.switchingVideo || this.disposed || this.videoEntries.length === 0) {
       return;
     }
@@ -320,6 +325,7 @@ export struct VideoPlayerPage {
     } else {
       WindowTheme.light();
     }
+    SafeArea.exitPlayerImmersive();
   }
 
   /** 读取状态栏/底部手势条避让高度（只在 >0 时更新，隐藏时保留上次值） */
@@ -549,6 +555,11 @@ export struct VideoPlayerPage {
       return;
     }
     this.opened = true;
+    const streamUrl: string = this.param.streamUrl !== undefined ? this.param.streamUrl : '';
+    if (streamUrl.length > 0) {
+      await this.playStreamUrl(streamUrl);
+      return;
+    }
     const source: FileSource | null = this.container.findSource(this.param.sourceId);
     if (source === null) {
       // 打开失败不会有引擎状态回调，手动结束"起播保活"
@@ -558,6 +569,29 @@ export struct VideoPlayerPage {
     this.source = source;
     await this.loadVideoPlaylist(source);
     await this.playVideoAt(this.videoIndex);
+  }
+
+  /** 直接播放网络流（流媒体 / IPTV），不经过存储库与同目录播放列表 */
+  private async playStreamUrl(url: string): Promise<void> {
+    if (url.length === 0) {
+      this.setKeepScreenOn(false);
+      return;
+    }
+    const title: string = this.param.name.length > 0 ? this.param.name : '流媒体';
+    this.videoEntries = [this.fallbackEntry()];
+    this.videoIndex = 0;
+    this.currentName = title;
+    this.currentPath = '';
+    this.playable = { fd: -1, path: '', url: url, mimeType: 'video/mp4' };
+    this.usedStream = true;
+    this.mpvDirectUrl = url;
+    this.mpvHeaders = null;
+    this.pcrDurationMs = 0;
+    this.externalSubtitleText = '';
+    this.subtitleNotice = '';
+    this.videoState.selectedSubtitleId = SubtitleIds.OFF;
+    this.mpvEngine.open(this.playable, title, 0, MpvVideoEngine.AUTO_SUBTITLE, url, null);
+    this.scheduleHide();
   }
 
   private fallbackEntry(): FileEntry {
@@ -1243,7 +1277,9 @@ export struct VideoPlayerPage {
 
         if (this.controlsVisible) {
           this.topBar()
-          this.bottomBar()
+          if (this.param.hideToolbar !== true) {
+            this.bottomBar()
+          }
         }
       }
       .width('100%')
