@@ -1,10 +1,18 @@
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, uiMaterial } from '@kit.ArkUI';
 import { AppContainer } from '../../app/AppContainer';
+import { AudioPlayMode } from '../../media/MediaTypes';
 import { BusKeys, EventBus } from '../../utils/EventBus';
+import { Symbols } from '../../components/Symbols';
 import { CachePage } from '../cache/CachePage';
 import { WindowTheme } from '../../utils/WindowTheme';
 
 const APP_VERSION: string = '1.0.0';
+
+interface SettingRowItem {
+  title: string;
+  value: string;
+  onTap: () => void;
+}
 
 /** 设置（规范 §7.13） */
 @Component
@@ -13,6 +21,12 @@ export struct SettingsPage {
   @State cacheLimitMb: number = 512;
   @State epgUrl: string = '';
   @State iptvUrl: string = '';
+  @State videoAutoPlayNext: boolean = true;
+  @State playMode: string = AudioPlayMode.LIST;
+  @State defaultTab: string = 'library';
+  /** none / iptv / epg */
+  @State sheetMode: string = 'none';
+  @State draftUrl: string = '';
   private container: AppContainer = AppContainer.get();
 
   aboutToAppear(): void {
@@ -22,30 +36,132 @@ export struct SettingsPage {
     this.cacheLimitMb = settings.cacheLimitMb;
     this.epgUrl = settings.epgUrl;
     this.iptvUrl = settings.iptvUrl;
+    this.videoAutoPlayNext = settings.videoAutoPlayNext;
+    this.playMode = settings.playMode;
+    this.defaultTab = settings.defaultTab;
   }
 
-  private saveEpgUrl(): void {
-    this.container.settingsStore.setEpgUrl(this.epgUrl);
-    EventBus.emit(BusKeys.SETTINGS_CHANGED);
-    promptAction.showToast({ message: 'EPG 地址已保存' });
+  private openSheet(mode: string): void {
+    this.sheetMode = mode;
+    this.draftUrl = mode === 'iptv' ? this.iptvUrl : this.epgUrl;
   }
 
-  private saveIptvUrl(): void {
-    const url: string = this.iptvUrl.trim();
-    if (url.length === 0) {
-      promptAction.showToast({ message: '请输入 IPTV 播放列表链接' });
+  private closeSheet(): void {
+    this.sheetMode = 'none';
+  }
+
+  private saveSheet(): void {
+    const url: string = this.draftUrl.trim();
+    if (url.length > 0 && url.indexOf('://') < 0) {
+      promptAction.showToast({ message: '请输入正确的链接地址' });
       return;
     }
-    this.container.settingsStore.setIptvUrl(url);
-    this.iptvUrl = url;
+    if (this.sheetMode === 'iptv') {
+      if (url.length === 0) {
+        promptAction.showToast({ message: '请输入 IPTV 播放列表链接' });
+        return;
+      }
+      this.container.settingsStore.setIptvUrl(url);
+      this.iptvUrl = url;
+      promptAction.showToast({ message: 'IPTV 源已保存并开始解析' });
+    } else if (this.sheetMode === 'epg') {
+      this.container.settingsStore.setEpgUrl(url);
+      this.epgUrl = url;
+      promptAction.showToast({ message: 'EPG 地址已保存' });
+    }
     EventBus.emit(BusKeys.SETTINGS_CHANGED);
-    promptAction.showToast({ message: 'IPTV 源已保存并开始解析' });
+    this.sheetMode = 'none';
+  }
+
+  private playModeIndex(): number {
+    if (this.playMode === AudioPlayMode.SINGLE) {
+      return 1;
+    }
+    if (this.playMode === AudioPlayMode.SHUFFLE) {
+      return 2;
+    }
+    return 0;
+  }
+
+  private setPlayModeByIndex(index: number): void {
+    const mode: string = index === 1 ? AudioPlayMode.SINGLE :
+      (index === 2 ? AudioPlayMode.SHUFFLE : AudioPlayMode.LIST);
+    this.playMode = mode;
+    this.container.settingsStore.setPlayMode(mode);
+  }
+
+  private defaultTabIndex(): number {
+    if (this.defaultTab === 'stream') {
+      return 1;
+    }
+    if (this.defaultTab === 'iptv') {
+      return 2;
+    }
+    return 0;
+  }
+
+  private setDefaultTabByIndex(index: number): void {
+    const tab: string = index === 1 ? 'stream' : (index === 2 ? 'iptv' : 'library');
+    this.defaultTab = tab;
+    this.container.settingsStore.setDefaultTab(tab);
+    EventBus.emit(BusKeys.TAB_CHANGED);
+    promptAction.showToast({ message: '已切换默认模块' });
   }
 
   build() {
     Scroll() {
-      Column({ space: 20 }) {
-          this.section('大屏与智慧屏')
+      Column({ space: 16 }) {
+        Text('设置')
+          .fontSize(28)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
+
+        this.section('播放')
+        Column() {
+          Row({ space: 12 }) {
+            Column({ space: 2 }) {
+              Text('视频自动连播')
+                .fontSize(15)
+                .fontColor($r('app.color.text_primary'))
+              Text('同目录视频播完后自动播放下一部')
+                .fontSize(12)
+                .fontColor($r('app.color.text_secondary'))
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Toggle({ type: ToggleType.Switch, isOn: this.videoAutoPlayNext })
+              .selectedColor($r('app.color.brand'))
+              .onChange((isOn: boolean) => {
+                this.videoAutoPlayNext = isOn;
+                this.container.settingsStore.setVideoAutoPlayNext(isOn);
+              })
+          }
+          .width('100%')
+          .padding(16)
+
+          this.divider()
+
+          Row({ space: 12 }) {
+            Text('音频播放模式')
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .layoutWeight(1)
+            Select([{ value: '列表循环' }, { value: '单曲循环' }, { value: '随机播放' }])
+              .selected(this.playModeIndex())
+              .value(AudioPlayMode.label(this.playMode))
+              .width(140)
+              .onSelect((index: number) => this.setPlayModeByIndex(index))
+          }
+          .width('100%')
+          .padding(16)
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
+
+        this.section('界面')
+        Column() {
           Row({ space: 12 }) {
             Column({ space: 2 }) {
               Text('强制大屏布局')
@@ -66,77 +182,69 @@ export struct SettingsPage {
               })
           }
           .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_small'))
+          .padding(16)
 
-          this.section('IPTV')
-          Column({ space: 8 }) {
-            Text('IPTV 播放列表链接')
-              .fontSize(15)
-              .fontColor($r('app.color.text_primary'))
-              .width('100%')
-            TextInput({ text: this.iptvUrl, placeholder: 'https://example.com/playlist.m3u' })
-              .height(42)
-              .fontSize(13)
-              .backgroundColor($r('app.color.surface'))
-              .borderRadius($r('app.float.radius_small'))
-              .onChange((value: string) => {
-                this.iptvUrl = value;
-              })
-              .onSubmit(() => this.saveIptvUrl())
-            Row({ space: 8 }) {
-              Button('添加并解析')
-                .type(ButtonType.Capsule)
-                .height(38)
-                .backgroundColor($r('app.color.brand'))
-                .fontColor(Color.White)
-                .onClick(() => this.saveIptvUrl())
+          this.divider()
+
+          Row({ space: 12 }) {
+            Column({ space: 2 }) {
+              Text('启动默认模块')
+                .fontSize(15)
+                .fontColor($r('app.color.text_primary'))
+              Text('下次启动时默认进入的页面')
+                .fontSize(12)
+                .fontColor($r('app.color.text_secondary'))
             }
-            .width('100%')
-            .justifyContent(FlexAlign.End)
-            Text('支持 m3u / m3u8 / txt，保存后 IPTV 页面会按分类展示频道。')
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
-
-            Divider()
-              .color($r('app.color.surface'))
-
-            Text('EPG 地址')
-              .fontSize(15)
-              .fontColor($r('app.color.text_primary'))
-              .width('100%')
-            TextInput({ text: this.epgUrl, placeholder: 'https://example.com/epg.xml' })
-              .height(42)
-              .fontSize(13)
-              .backgroundColor($r('app.color.surface'))
-              .borderRadius($r('app.float.radius_small'))
-              .onChange((value: string) => {
-                this.epgUrl = value;
-              })
-              .onSubmit(() => this.saveEpgUrl())
-              .onBlur(() => this.saveEpgUrl())
-            Text('用于解析 XMLTV 电子节目单中的频道台标，IPTV 卡片会优先使用播放列表中的台标，缺失时从 EPG 匹配。')
-              .fontSize(12)
-              .fontColor($r('app.color.text_secondary'))
-              .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Select([{ value: '存储库' }, { value: '流媒体' }, { value: 'IPTV' }])
+              .selected(this.defaultTabIndex())
+              .value(this.defaultTab === 'stream' ? '流媒体' :
+                (this.defaultTab === 'iptv' ? 'IPTV' : '存储库'))
+              .width(120)
+              .onSelect((index: number) => this.setDefaultTabByIndex(index))
           }
           .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_small'))
-          .alignItems(HorizontalAlign.Start)
+          .padding(16)
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
 
-          this.section('存储')
-          CachePage()
+        this.section('IPTV')
+        Column() {
+          this.settingRow({
+            title: '播放列表源',
+            value: this.iptvUrl.length > 0 ? this.iptvUrl : '未设置',
+            onTap: () => this.openSheet('iptv')
+          })
+          this.divider()
+          this.settingRow({
+            title: 'EPG 地址',
+            value: this.epgUrl.length > 0 ? this.epgUrl : '未设置',
+            onTap: () => this.openSheet('epg')
+          })
+          this.divider()
+          Text('支持 m3u / m3u8 / txt 播放列表；EPG（XMLTV）用于补充频道台标。')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
+            .padding({ left: 16, right: 16, top: 10, bottom: 14 })
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
 
+        this.section('存储')
+        CachePage()
+
+        Column({ space: 4 }) {
           Row({ space: 12 }) {
             Column({ space: 2 }) {
               Text(`缓存上限 ${this.cacheLimitMb} MB`)
                 .fontSize(15)
                 .fontColor($r('app.color.text_primary'))
-              Text('超出后按最近使用时间清理')
+              Text('超出后按最近使用时间自动清理')
                 .fontSize(12)
                 .fontColor($r('app.color.text_secondary'))
             }
@@ -144,9 +252,7 @@ export struct SettingsPage {
             .layoutWeight(1)
           }
           .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_small'))
+          .padding({ left: 16, right: 16, top: 14, bottom: 4 })
 
           Slider({ value: this.cacheLimitMb, min: 64, max: 4096, step: 64 })
             .width('100%')
@@ -159,37 +265,51 @@ export struct SettingsPage {
                 promptAction.showToast({ message: `缓存上限已设为 ${Math.round(value)} MB` });
               }
             })
+            .padding({ left: 16, right: 16, bottom: 10 })
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
 
-          this.section('关于')
-          Column({ space: 6 }) {
-            Row() {
-              Text('TomatoTV')
-                .fontSize(15)
-                .fontColor($r('app.color.text_primary'))
-                .layoutWeight(1)
-              Text(`版本 ${APP_VERSION}`)
-                .fontSize(13)
-                .fontColor($r('app.color.text_secondary'))
-            }
-            .width('100%')
-            Text('HarmonyOS NEXT 原生实现的本地与网络文件管理器。开源许可：Apache-2.0')
-              .fontSize(12)
+        this.section('关于')
+        Column({ space: 6 }) {
+          Row() {
+            Text('TomatoTV')
+              .fontSize(15)
+              .fontColor($r('app.color.text_primary'))
+              .layoutWeight(1)
+            Text(`版本 ${APP_VERSION}`)
+              .fontSize(13)
               .fontColor($r('app.color.text_secondary'))
-              .width('100%')
           }
           .width('100%')
-          .padding(12)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_small'))
+          Text('HarmonyOS NEXT 原生实现的本地与网络文件管理器。开源许可：Apache-2.0')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .width('100%')
         }
         .width('100%')
         .padding(16)
-        .alignItems(HorizontalAlign.Start)
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_card'))
       }
       .width('100%')
-      .height('100%')
-      .align(Alignment.Top)
-      .backgroundColor($r('app.color.surface'))
+      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      .alignItems(HorizontalAlign.Start)
+    }
+    .width('100%')
+    .height('100%')
+    .align(Alignment.Top)
+    .backgroundColor($r('app.color.surface'))
+    .bindSheet(this.sheetMode !== 'none', this.urlSheet(), {
+      height: 360,
+      dragBar: true,
+      showClose: false,
+      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      onDisappear: () => {
+        this.sheetMode = 'none';
+      }
+    })
   }
 
   @Builder
@@ -198,6 +318,95 @@ export struct SettingsPage {
       .fontSize(13)
       .fontColor($r('app.color.text_secondary'))
       .width('100%')
+      .padding({ left: 4 })
   }
 
+  @Builder
+  divider() {
+    Divider()
+      .strokeWidth(1)
+      .color($r('app.color.surface'))
+      .margin({ left: 16, right: 16 })
+  }
+
+  @Builder
+  settingRow($$: SettingRowItem) {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text($$.title)
+          .fontSize(15)
+          .fontColor($r('app.color.text_primary'))
+          .width('100%')
+        Text($$.value)
+          .fontSize(12)
+          .fontColor($r('app.color.text_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      .layoutWeight(1)
+      .alignItems(HorizontalAlign.Start)
+
+      SymbolGlyph(Symbols.forward())
+        .fontSize(16)
+        .fontColor([$r('app.color.text_tertiary')])
+    }
+    .width('100%')
+    .padding(16)
+    .focusable(true)
+    .onClick($$.onTap)
+  }
+
+  @Builder
+  urlSheet() {
+    Column({ space: 16 }) {
+      Text(this.sheetMode === 'iptv' ? 'IPTV 播放列表' : 'EPG 地址')
+        .fontSize(18)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+
+      TextInput({
+        text: this.draftUrl,
+        placeholder: this.sheetMode === 'iptv' ? 'https://example.com/playlist.m3u' :
+          'https://example.com/epg.xml'
+      })
+        .height(44)
+        .fontSize(14)
+        .backgroundColor($r('app.color.surface_card'))
+        .borderRadius($r('app.float.radius_small'))
+        .onChange((value: string) => {
+          this.draftUrl = value;
+        })
+
+      Text(this.sheetMode === 'iptv' ?
+        '保存后 IPTV 页面会重新拉取并解析频道。' :
+        '用于解析 XMLTV 频道台标，播放列表自带台标时优先使用列表内台标。')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+
+      Row({ space: 12 }) {
+        Button('取消')
+          .type(ButtonType.Capsule)
+          .height(42)
+          .layoutWeight(1)
+          .backgroundColor($r('app.color.surface_card'))
+          .fontColor($r('app.color.text_primary'))
+          .onClick(() => this.closeSheet())
+        Button(this.sheetMode === 'iptv' ? '保存并解析' : '保存')
+          .type(ButtonType.Capsule)
+          .height(42)
+          .layoutWeight(1)
+          .backgroundColor($r('app.color.brand'))
+          .fontColor(Color.White)
+          .onClick(() => this.saveSheet())
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 20, right: 20, top: 12, bottom: 20 })
+    .alignItems(HorizontalAlign.Start)
+  }
 }

@@ -19,6 +19,7 @@ export struct MediaStreamPage {
 
   private container: AppContainer = AppContainer.get();
   private historyStore: StreamHistoryStore = new StreamHistoryStore();
+  private inputController: TextInputController = new TextInputController();
 
   aboutToAppear(): void {
     WindowTheme.light();
@@ -27,6 +28,10 @@ export struct MediaStreamPage {
       this.historyStore.init(context);
     }
     this.history = this.historyStore.list();
+    // 进入页面不自动弹出键盘
+    setTimeout(() => {
+      this.getUIContext().getFocusController().clearFocus();
+    }, 80);
   }
 
   private openUrl(): void {
@@ -92,9 +97,6 @@ export struct MediaStreamPage {
                 .fontSize(28)
                 .fontWeight(FontWeight.Bold)
                 .fontColor($r('app.color.text_primary'))
-              Text('输入网络流地址，直接打开视频播放')
-                .fontSize(13)
-                .fontColor($r('app.color.text_secondary'))
             }
             .alignItems(HorizontalAlign.Start)
             Blank()
@@ -107,7 +109,8 @@ export struct MediaStreamPage {
               SymbolGlyph(Symbols.link())
                 .fontSize(18)
                 .fontColor([$r('app.color.text_secondary')])
-              TextInput({ text: this.url, placeholder: 'https://example.com/live.m3u8' })
+              TextInput({ text: this.url, placeholder: 'https://example.com/live.m3u8',
+                controller: this.inputController })
                 .layoutWeight(1)
                 .height(44)
                 .fontSize(14)
@@ -116,7 +119,8 @@ export struct MediaStreamPage {
                   this.url = value;
                 })
                 .onSubmit(() => {
-                  this.openUrl();
+                  // 键盘“完成”只收起键盘，不直接打开链接
+                  this.inputController.stopEditing();
                 })
             }
             .width('100%')

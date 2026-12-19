@@ -47,13 +47,36 @@ struct Index {
   private onSettingsChanged: () => void = () => {
     this.applySettings();
   };
+  private onTabSettingChanged: () => void = () => {
+    this.switchToDefaultTab();
+    this.refreshSecondaryForCurrent();
+  };
+
+  private switchToDefaultTab(): void {
+    const defaultTab: string = AppContainer.get().settings().defaultTab;
+    this.currentTab = defaultTab === 'stream' ? 1 : (defaultTab === 'iptv' ? 2 : 0);
+  }
+
+  private refreshSecondaryForCurrent(): void {
+    if (this.currentTab === 1) {
+      this.refreshSecondary(this.streamStack);
+    } else if (this.currentTab === 2) {
+      this.refreshSecondary(this.iptvStack);
+    } else if (this.currentTab === 0) {
+      this.refreshSecondary(this.libStack);
+    } else {
+      this.secondaryPage = false;
+    }
+  }
 
   aboutToAppear(): void {
+    this.switchToDefaultTab();
     this.applySettings();
     this.configureStack(this.libStack);
     this.configureStack(this.streamStack);
     this.configureStack(this.iptvStack);
     EventBus.on(BusKeys.SETTINGS_CHANGED, this.onSettingsChanged);
+    EventBus.on(BusKeys.TAB_CHANGED, this.onTabSettingChanged);
   }
 
   /** 监听各 Tab 的路由栈：进入二级页面立即隐藏 TabBar */
@@ -89,6 +112,7 @@ struct Index {
 
   aboutToDisappear(): void {
     EventBus.off(BusKeys.SETTINGS_CHANGED, this.onSettingsChanged);
+    EventBus.off(BusKeys.TAB_CHANGED, this.onTabSettingChanged);
     AppContainer.get().shutdown();
   }
 
@@ -141,7 +165,7 @@ struct Index {
   }
 
   build() {
-    Tabs({ barPosition: BarPosition.End }) {
+    Tabs({ barPosition: BarPosition.End, index: $$this.currentTab }) {
       TabContent() {
         Navigation(this.libStack) {
           HomePage({ stack: this.libStack, breakpoint: this.breakpoint })

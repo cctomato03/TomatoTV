@@ -1,10 +1,13 @@
 import { promptAction } from '@kit.ArkUI';
+import { abilityAccessCtrl, common } from '@kit.AbilityKit';
+import { motion } from '@kit.MultimodalAwarenessKit';
 import { AppContainer } from '../../app/AppContainer';
 import { FileSource, SourceType } from '../../model/FileSource';
 import { Breakpoint, Layout } from '../../utils/Breakpoint';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { BrowseParam, Routes, SourceEditParam } from '../../navigation/AppNav';
 import { SourceCard } from '../../components/SourceCard';
+import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 
@@ -15,19 +18,62 @@ export struct HomePage {
   @Prop breakpoint: Breakpoint = Breakpoint.SM;
   @State sources: FileSource[] = [];
   @State tvMode: boolean = false;
+  /** 添加按钮位置：false 右侧，true 左侧（跟随智感握姿自动切换） */
+  @State fabLeft: boolean = false;
   private container: AppContainer = AppContainer.get();
   private onSourcesChanged: () => void = () => {
     this.reload();
+  };
+  private onHoldingHandChanged = (status: motion.HoldingHandStatus): void => {
+    if (status === motion.HoldingHandStatus.LEFT_HAND_HELD) {
+      this.fabLeft = true;
+    } else if (status === motion.HoldingHandStatus.RIGHT_HAND_HELD) {
+      this.fabLeft = false;
+    }
   };
 
   aboutToAppear(): void {
     WindowTheme.light();
     this.reload();
     EventBus.on(BusKeys.SOURCES_CHANGED, this.onSourcesChanged);
+    this.startHandTracking();
   }
 
   aboutToDisappear(): void {
     EventBus.off(BusKeys.SOURCES_CHANGED, this.onSourcesChanged);
+    this.stopHandTracking();
+  }
+
+  private async startHandTracking(): Promise<void> {
+    if (!canIUse('SystemCapability.MultimodalAwareness.Motion')) {
+      return;
+    }
+    const context: common.UIAbilityContext | null = this.container.context();
+    if (context !== null) {
+      try {
+        const atManager: abilityAccessCtrl.AtManager = abilityAccessCtrl.createAtManager();
+        await atManager.requestPermissionsFromUser(context, ['ohos.permission.DETECT_GESTURE']);
+      } catch (err) {
+        Logger.warn('HomePage', '申请握姿权限失败');
+      }
+    }
+    try {
+      motion.on('holdingHandChanged', this.onHoldingHandChanged);
+      Logger.info('HomePage', '已订阅智感握姿');
+    } catch (err) {
+      Logger.warn('HomePage', '订阅智感握姿失败');
+    }
+  }
+
+  private stopHandTracking(): void {
+    if (!canIUse('SystemCapability.MultimodalAwareness.Motion')) {
+      return;
+    }
+    try {
+      motion.off('holdingHandChanged');
+    } catch (err) {
+      Logger.warn('HomePage', '取消订阅智感握姿失败');
+    }
   }
 
   private reload(): void {
@@ -118,66 +164,74 @@ export struct HomePage {
   }
 
   build() {
-    Column() {
-      Row({ space: 8 }) {
-        Column({ space: 2 }) {
-          Text('TomatoTV')
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        Row({ space: 8 }) {
+          Text('存储库')
             .fontSize(30)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))
-          Text('本地与网络文件')
-            .fontSize(13)
-            .fontColor($r('app.color.text_secondary'))
-        }
-        .alignItems(HorizontalAlign.Start)
-
-        Blank()
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-
-      if (this.sources.length === 0) {
-        // 无存储时不显示空状态提示与内嵌按钮，只保留底部大的“添加存储”按钮；
-        // 用 Blank 撑开剩余空间，使底部按钮仍贴在页面底部
-        Blank()
-      } else {
-        List({ space: 12 }) {
-          ForEach(this.sources, (item: FileSource) => {
-            ListItem() {
-              SourceCard({
-                source: item,
-                tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
-                onOpen: (source: FileSource) => this.openSource(source),
-                onEdit: (source: FileSource) => this.editSource(source),
-                onDelete: (source: FileSource) => this.confirmDelete(source)
-              })
-            }
-            .padding({ left: 16, right: 16 })
-            .swipeAction({ end: this.swipeActions(item), edgeEffect: SwipeEdgeEffect.Spring })
-          }, (item: FileSource) => item.id)
+          Blank()
         }
         .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Auto)
-        .cachedCount(6)
-      }
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
 
-      Row() {
-        Button('添加存储')
-          .type(ButtonType.Capsule)
-          .height(48)
+        if (this.sources.length === 0) {
+          Blank()
+        } else {
+          List({ space: 12 }) {
+            ForEach(this.sources, (item: FileSource) => {
+              ListItem() {
+                SourceCard({
+                  source: item,
+                  tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
+                  onOpen: (source: FileSource) => this.openSource(source),
+                  onEdit: (source: FileSource) => this.editSource(source),
+                  onDelete: (source: FileSource) => this.confirmDelete(source)
+                })
+              }
+              .padding({ left: 16, right: 16 })
+              .swipeAction({ end: this.swipeActions(item), edgeEffect: SwipeEdgeEffect.Spring })
+            }, (item: FileSource) => item.id)
+          }
           .width('100%')
-          .backgroundColor($r('app.color.brand'))
-          .fontColor(Color.White)
-          .focusable(true)
-          .defaultFocus(this.sources.length === 0)
-          .onClick(() => this.addSource())
+          .layoutWeight(1)
+          .scrollBar(BarState.Auto)
+          .cachedCount(6)
+        }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 16 })
+      .height('100%')
+      .padding({ bottom: 84 })
+      .backgroundColor($r('app.color.surface'))
+
+      Row() {
+        if (!this.fabLeft) {
+          Blank()
+        }
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(Symbols.plus())
+            .fontSize(28)
+            .fontColor([Color.White])
+        }
+        .width(56)
+        .height(56)
+        .backgroundColor($r('app.color.brand'))
+        .shadow({ radius: 16, color: '#40000000', offsetX: 0, offsetY: 4 })
+        .focusable(true)
+        .onClick(() => this.addSource())
+        .accessibilityText('添加存储，会跟随握持手自动切换到左右两侧')
+        if (this.fabLeft) {
+          Blank()
+        }
+      }
+      .width('100%')
+      .padding({ left: 16, right: 16, bottom: 16 })
+      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
   }
+
 }

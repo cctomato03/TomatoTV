@@ -78,6 +78,21 @@ export class SettingsStore {
     this.persist();
   }
 
+  setAddButtonLeft(left: boolean): void {
+    this.current.addButtonLeft = left;
+    this.persist();
+  }
+
+  setVideoAutoPlayNext(enabled: boolean): void {
+    this.current.videoAutoPlayNext = enabled;
+    this.persist();
+  }
+
+  setDefaultTab(tab: string): void {
+    this.current.defaultTab = SettingsValidation.validDefaultTab(tab);
+    this.persist();
+  }
+
   private persist(): void {
     if (this.prefs === null) {
       return;

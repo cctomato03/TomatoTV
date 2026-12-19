@@ -11,6 +11,10 @@
     {
       "name": "EntryAbility_label",
       "value": "TomatoTV"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "用于识别握持手，自动调整添加按钮位置"
     }
   ]
 }

@@ -13,6 +13,12 @@ export interface AppSettings {
   epgUrl: string;
   /** IPTV 播放列表地址（最近一次添加，设置页输入框回显） */
   iptvUrl: string;
+  /** 存储库添加入口的位置：true 左侧，false 右侧 */
+  addButtonLeft: boolean;
+  /** 视频播完自动连播同目录下一部 */
+  videoAutoPlayNext: boolean;
+  /** 启动时默认模块：library / stream / iptv */
+  defaultTab: string;
 }
 
 export class SettingsDefaults {
@@ -24,7 +30,10 @@ export class SettingsDefaults {
       cacheLimitMb: 512,
       playMode: 'list',
       epgUrl: '',
-      iptvUrl: ''
+      iptvUrl: '',
+      addButtonLeft: false,
+      videoAutoPlayNext: true,
+      defaultTab: 'library'
     };
   }
 }
@@ -40,7 +49,17 @@ export class SettingsValidation {
     out.playMode = SettingsValidation.validPlayMode(value.playMode);
     out.epgUrl = value.epgUrl !== undefined && typeof value.epgUrl === 'string' ? value.epgUrl : '';
     out.iptvUrl = value.iptvUrl !== undefined && typeof value.iptvUrl === 'string' ? value.iptvUrl : '';
+    out.addButtonLeft = value.addButtonLeft === true;
+    out.videoAutoPlayNext = value.videoAutoPlayNext !== false;
+    out.defaultTab = SettingsValidation.validDefaultTab(value.defaultTab);
     return out;
+  }
+
+  static validDefaultTab(tab: string): string {
+    if (tab === 'stream' || tab === 'iptv' || tab === 'library') {
+      return tab;
+    }
+    return 'library';
   }
 
   static validPlayMode(mode: string): string {

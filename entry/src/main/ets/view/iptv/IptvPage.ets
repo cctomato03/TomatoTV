@@ -504,9 +504,6 @@ export struct IptvPage {
           .fontSize(28)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
-        Text(this.isWide() ? '左侧选择分类，右侧查看频道' : '频道按分类展示，点击分类展开或折叠')
-          .fontSize(13)
-          .fontColor($r('app.color.text_secondary'))
       }
       .width('100%')
       .alignItems(HorizontalAlign.Start)

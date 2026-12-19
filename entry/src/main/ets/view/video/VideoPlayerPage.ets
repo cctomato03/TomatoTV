@@ -295,6 +295,9 @@ export struct VideoPlayerPage {
     if (this.param.streamUrl !== undefined && this.param.streamUrl.length > 0) {
       return;
     }
+    if (!this.container.settings().videoAutoPlayNext) {
+      return;
+    }
     if (this.switchingVideo || this.disposed || this.videoEntries.length === 0) {
       return;
     }

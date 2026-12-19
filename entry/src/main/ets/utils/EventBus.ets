@@ -42,4 +42,5 @@ export class BusKeys {
   static readonly SOURCES_CHANGED: string = 'sources_changed';
   static readonly SETTINGS_CHANGED: string = 'settings_changed';
   static readonly CACHE_CHANGED: string = 'cache_changed';
+  static readonly TAB_CHANGED: string = 'tab_changed';
 }
