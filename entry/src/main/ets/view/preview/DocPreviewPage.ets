@@ -11,6 +11,7 @@ import { Symbols } from '../../components/Symbols';
 import { DocumentWebView } from '../../components/DocumentWebView';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
 
 /** 单文件预览上限：超过后只提示用其他应用打开，避免大文件占用内存 */
@@ -190,8 +191,13 @@ export struct DocPreviewPage {
     }
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
     NavDestination() {
+      Stack({ alignContent: Alignment.Top }) {
       Column() {
         if (this.stage === DocStage.READY) {
           Stack({ alignContent: Alignment.Center }) {
@@ -268,8 +274,15 @@ export struct DocPreviewPage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
+      .padding({
+        top: this.headerHeightVp(),
+        bottom: this.getUIContext().px2vp(this.contentBottomPx)
+      })
+
+      GlassPageHeader({ title: '文档预览', titleSize: 20, showBack: true,
+        onBack: () => this.stack.pop() })
+      }
     }
-    .title('文档预览')
     .backgroundColor($r('app.color.surface'))
   }
 

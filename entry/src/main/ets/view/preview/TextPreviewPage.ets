@@ -7,6 +7,7 @@ import { Logger } from '../../utils/Logger';
 import { EmptyState } from '../../components/EmptyState';
 import { Symbols } from '../../components/Symbols';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
 
 const MAX_RENDER_LINES: number = 4000;
@@ -59,8 +60,13 @@ export struct TextPreviewPage {
     }
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
     NavDestination() {
+      Stack({ alignContent: Alignment.Top }) {
       Column() {
         Row({ space: 8 }) {
           Text(this.param.name)
@@ -119,11 +125,14 @@ export struct TextPreviewPage {
       .width('100%')
       .height('100%')
       .padding({
-        top: this.getUIContext().px2vp(this.safeTopPx),
+        top: this.headerHeightVp(),
         bottom: this.getUIContext().px2vp(this.contentBottomPx)
       })
+
+      GlassPageHeader({ title: '文本预览', titleSize: 20, showBack: true,
+        onBack: () => this.stack.pop() })
+      }
     }
-    .title('文本预览')
     .backgroundColor($r('app.color.surface'))
   }
 }

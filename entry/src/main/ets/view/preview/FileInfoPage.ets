@@ -9,6 +9,7 @@ import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
 
 /** 文件信息 + 系统“打开方式”（规范 §6 其他类型路由） */
@@ -51,10 +52,16 @@ export struct FileInfoPage {
     }
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
     NavDestination() {
+      Stack({ alignContent: Alignment.Top }) {
       Scroll() {
         Column({ space: 12 }) {
+          Column().height(this.headerHeightVp())
           Column({ space: 8 }) {
             SymbolGlyph(Symbols.forKind(this.param.kind))
               .fontSize(28)
@@ -92,12 +99,12 @@ export struct FileInfoPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
-      .padding({
-        top: this.getUIContext().px2vp(this.safeTopPx),
-        bottom: this.getUIContext().px2vp(this.contentBottomPx)
-      })
+      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
+
+      GlassPageHeader({ title: '文件信息', titleSize: 20, showBack: true,
+        onBack: () => this.stack.pop() })
+      }
     }
-    .title('文件信息')
     .backgroundColor($r('app.color.surface'))
   }
 

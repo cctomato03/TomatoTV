@@ -5,6 +5,7 @@ import { FsError, FsErrorKind, FsErrorText } from '../../data/fs/FileSystemClien
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { NavDefaults, SourceEditParam } from '../../navigation/AppNav';
 import { Symbols } from '../../components/Symbols';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { QrView } from '../../components/QrView';
 import { PairingForm, PairingServer, PairingSession } from '../../utils/PairingServer';
 import { QrCode } from '../../utils/QrCode';
@@ -266,15 +267,16 @@ export struct SourceEditPage {
     });
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
     NavDestination() {
+      Stack({ alignContent: Alignment.Top }) {
       Scroll() {
         Column({ space: 16 }) {
-          Text(this.param.isNew ? '添加存储' : '编辑存储')
-            .fontSize(24)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-            .width('100%')
+          Column().height(this.headerHeightVp())
 
           Column({ space: 8 }) {
             Text('类型')
@@ -432,12 +434,12 @@ export struct SourceEditPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
-      .padding({
-        top: this.getUIContext().px2vp(this.safeTopPx),
-        bottom: this.getUIContext().px2vp(this.contentBottomPx)
-      })
+      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
+
+      GlassPageHeader({ title: this.param.isNew ? '添加存储' : '编辑存储', titleSize: 20,
+        showBack: true, onBack: () => this.stack.pop() })
+      }
     }
-    .title('存储')
     .backgroundColor($r('app.color.surface'))
     .bindSheet($$this.pairingVisible, this.pairingSheet(), {
       height: 480,

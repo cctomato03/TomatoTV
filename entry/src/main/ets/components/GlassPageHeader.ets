@@ -1,4 +1,5 @@
 import { SafeArea } from '../utils/SafeArea';
+import { Symbols } from './Symbols';
 
 @Builder
 function GlassHeaderEmpty() {
@@ -8,6 +9,10 @@ function GlassHeaderEmpty() {
 @Component
 export struct GlassPageHeader {
   title: string = '';
+  titleSize: number = 26;
+  showBack: boolean = false;
+  onBack: () => void = () => {
+  };
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @BuilderParam trailing: () => void = GlassHeaderEmpty;
 
@@ -18,8 +23,20 @@ export struct GlassPageHeader {
   build() {
     Column() {
       Row({ space: 8 }) {
+        if (this.showBack) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.back())
+              .fontSize(20)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .onClick(() => this.onBack())
+          .accessibilityText('返回')
+        }
         Text(this.title)
-          .fontSize(26)
+          .fontSize(this.titleSize)
           .fontWeight(FontWeight.Bold)
           .fontColor($r('app.color.text_primary'))
           .maxLines(1)

@@ -13,6 +13,7 @@ import { FileRow, FileTile } from '../../components/FileRow';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
 
 interface TrailItem {
@@ -273,10 +274,19 @@ export struct BrowsePage {
     this.container.settingsStore.setViewMode(next);
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
+  private pageTitle(): string {
+    return this.trail.length > 0 ? this.trail[this.trail.length - 1].name : this.param.title;
+  }
+
   build() {
     NavDestination() {
+      Stack({ alignContent: Alignment.Top }) {
       Column() {
-        this.header()
+        this.subHeader()
 
         if (this.refreshing) {
           Progress({ value: 100, total: 100, type: ProgressType.Linear })
@@ -305,9 +315,43 @@ export struct BrowsePage {
       .height('100%')
       .backgroundColor($r('app.color.surface'))
       .padding({
-        top: this.getUIContext().px2vp(this.safeTopPx),
+        top: this.headerHeightVp(),
         bottom: this.getUIContext().px2vp(this.contentBottomPx)
       })
+
+      GlassPageHeader({ title: this.pageTitle(), titleSize: 20, showBack: true,
+        onBack: () => {
+          if (!this.restoreSnapshot()) {
+            this.stack.pop();
+          }
+        } }) {
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(this.viewMode === 'list' ? Symbols.grid() : Symbols.list())
+              .fontSize(18)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .onClick(() => this.toggleView())
+          .accessibilityText('切换视图')
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.refresh())
+              .fontSize(18)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .onClick(() => {
+            this.load(this.currentPath, true);
+          })
+          .accessibilityText('刷新')
+        }
+      }
+      }
     }
     .hideTitleBar(true)
     .onBackPressed((): boolean => {
@@ -391,6 +435,26 @@ export struct BrowsePage {
     }
     .width('100%')
     .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+  }
+
+  @Builder
+  subHeader() {
+    Row({ space: 8 }) {
+      Text(`${this.entries.length} 项`)
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+      Blank()
+      Text(SettingsValidation.sortLabel(this.sortMode))
+        .fontSize(12)
+        .fontColor($r('app.color.brand'))
+        .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+        .backgroundColor($r('app.color.brand_soft'))
+        .borderRadius(10)
+        .focusable(true)
+        .bindMenu(this.sortMenu())
+    }
+    .width('100%')
+    .padding({ left: 16, right: 16, top: 4, bottom: 4 })
   }
 
   @Builder

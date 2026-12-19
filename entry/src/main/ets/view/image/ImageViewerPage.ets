@@ -14,6 +14,7 @@ import { ImageLoader } from '../../utils/ImageLoader';
 import { ImageMemoryCache } from '../../utils/ImageMemoryCache';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 const DECODE_MAX_EDGE: number = 2400;
 const MAX_IMAGE_BYTES: number = 64 * 1024 * 1024;
@@ -43,6 +44,7 @@ interface ImageInfo {
  */
 @Component
 export struct ImageViewerPage {
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: MediaParam = NavDefaults.media();
 
@@ -471,7 +473,7 @@ export struct ImageViewerPage {
           .accessibilityText('图片信息')
         }
         .width('100%')
-        .padding({ left: 12, right: 12, top: 12 })
+        .padding({ left: 12, right: 12, top: this.getUIContext().px2vp(this.safeTopPx) + 12 })
         .position({ x: 0, y: 0 })
 
         // 底部居中：图片序号 / 总数
