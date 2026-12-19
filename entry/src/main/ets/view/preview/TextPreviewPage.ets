@@ -7,6 +7,7 @@ import { Logger } from '../../utils/Logger';
 import { EmptyState } from '../../components/EmptyState';
 import { Symbols } from '../../components/Symbols';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 const MAX_RENDER_LINES: number = 4000;
 
@@ -15,6 +16,8 @@ const MAX_TEXT_BYTES: number = 4 * 1024 * 1024;
 /** 文本预览（规范 §7.6）：等宽字体、编码探测、大文件提示 */
 @Component
 export struct TextPreviewPage {
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
 
@@ -115,6 +118,10 @@ export struct TextPreviewPage {
       }
       .width('100%')
       .height('100%')
+      .padding({
+        top: this.getUIContext().px2vp(this.safeTopPx),
+        bottom: this.getUIContext().px2vp(this.contentBottomPx)
+      })
     }
     .title('文本预览')
     .backgroundColor($r('app.color.surface'))

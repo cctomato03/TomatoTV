@@ -11,6 +11,7 @@ import { Symbols } from '../../components/Symbols';
 import { DocumentWebView } from '../../components/DocumentWebView';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 /** 单文件预览上限：超过后只提示用其他应用打开，避免大文件占用内存 */
 const MAX_DOC_BYTES: number = 64 * 1024 * 1024;
@@ -30,6 +31,8 @@ enum DocStage {
  */
 @Component
 export struct DocPreviewPage {
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
 
@@ -334,5 +337,9 @@ export struct DocPreviewPage {
     .layoutWeight(1)
     .width('100%')
     .align(Alignment.Top)
+    .padding({
+      top: this.getUIContext().px2vp(this.safeTopPx),
+      bottom: this.getUIContext().px2vp(this.contentBottomPx)
+    })
   }
 }

@@ -11,9 +11,11 @@ import { MediaParam, Routes } from '../../navigation/AppNav';
 import { PreviewKind } from '../../model/FileKinds';
 import { EmptyState } from '../../components/EmptyState';
 import { Symbols } from '../../components/Symbols';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { IptvParser } from '../../utils/IptvParser';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 const MAX_PLAYLIST_BYTES: number = 8 * 1024 * 1024;
 
@@ -41,6 +43,8 @@ export struct IptvPage {
   @State selectedGroup: string = '';
   @State historyVisible: boolean = false;
   @State historyRecords: PlayHistoryRecord[] = [];
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
   private container: AppContainer = AppContainer.get();
   private store: IptvStore = new IptvStore();
@@ -432,6 +436,7 @@ export struct IptvPage {
   narrowGroups() {
     Scroll() {
       Column({ space: 12 }) {
+        Column().height(this.headerHeightVp())
         ForEach(this.groups(), (group: IptvGroup) => {
           Column({ space: 10 }) {
             this.groupHeader(group)
@@ -449,6 +454,7 @@ export struct IptvPage {
           .backgroundColor($r('app.color.surface_card'))
           .borderRadius($r('app.float.radius_card'))
         }, (group: IptvGroup) => group.name)
+        Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 8)
       }
       .width('100%')
       .padding({ left: 16, right: 16, bottom: 16 })
@@ -554,28 +560,13 @@ export struct IptvPage {
     .alignItems(VerticalAlign.Top)
   }
 
-  build() {
-    Column() {
-      Row({ space: 8 }) {
-        Text('IPTV')
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .layoutWeight(1)
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(Symbols.history())
-            .fontSize(20)
-            .fontColor([$r('app.color.text_primary')])
-        }
-        .width(40)
-        .height(40)
-        .backgroundColor($r('app.color.surface_card'))
-        .onClick(() => this.openHistory())
-        .accessibilityText('IPTV 播放记录')
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 16, bottom: 12 })
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
 
+  build() {
+    Stack({ alignContent: Alignment.Top }) {
+    Column() {
       if (this.loading) {
         Column({ space: 12 }) {
           LoadingProgress().width(40).height(40).color($r('app.color.brand'))
@@ -601,6 +592,23 @@ export struct IptvPage {
         this.wideLayout()
       } else {
         this.narrowGroups()
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.surface'))
+
+      GlassPageHeader({ title: 'IPTV' }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(Symbols.history())
+            .fontSize(20)
+            .fontColor([$r('app.color.text_primary')])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor($r('app.color.surface_card'))
+        .onClick(() => this.openHistory())
+        .accessibilityText('IPTV 播放记录')
       }
     }
     .width('100%')

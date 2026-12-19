@@ -34,6 +34,8 @@ export struct AudioPlayerPage {
   @State lyricLines: LyricLine[] = [];
   @State lyricIndex: number = -1;
   @State lyricsSynced: boolean = false;
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
   private engine: AudioEngine = new AudioEngine();
   private container: AppContainer = AppContainer.get();
@@ -609,6 +611,10 @@ export struct AudioPlayerPage {
         }
         .width('100%')
         .height('100%')
+        .padding({
+          top: this.getUIContext().px2vp(this.safeTopPx),
+          bottom: this.getUIContext().px2vp(this.contentBottomPx)
+        })
       }
       .width('100%')
       .height('100%')

@@ -3,11 +3,13 @@ import { AppContainer } from '../../app/AppContainer';
 import { AudioPlayMode } from '../../media/MediaTypes';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { Symbols } from '../../components/Symbols';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SourceCacheStat } from '../../data/cache/RemoteCache';
 import { Fmt } from '../../utils/Format';
 import { ImageMemoryCache } from '../../utils/ImageMemoryCache';
 import { ThumbnailService } from '../../utils/ThumbnailService';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 const APP_VERSION: string = '1.0.0';
 
@@ -34,6 +36,8 @@ export struct SettingsPage {
   @State cacheFileCount: number = 0;
   @State cacheTotalBytes: number = 0;
   @State cacheSources: SourceCacheStat[] = [];
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   private container: AppContainer = AppContainer.get();
 
   aboutToAppear(): void {
@@ -162,14 +166,15 @@ export struct SettingsPage {
     promptAction.showToast({ message: '已切换默认模块' });
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
-    Scroll() {
+    Stack({ alignContent: Alignment.Top }) {
+      Scroll() {
       Column({ space: 16 }) {
-        Text('设置')
-          .fontSize(28)
-          .fontWeight(FontWeight.Bold)
-          .fontColor($r('app.color.text_primary'))
-          .width('100%')
+        Column().height(this.headerHeightVp())
 
         this.section('播放')
         Column() {
@@ -384,14 +389,22 @@ export struct SettingsPage {
         .padding(16)
         .backgroundColor($r('app.color.surface_card'))
         .borderRadius($r('app.float.radius_card'))
+
+        Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 8)
       }
       .width('100%')
-      .padding({ left: 16, right: 16, top: 8, bottom: 24 })
+      .padding({ left: 16, right: 16, top: 8, bottom: 8 })
       .alignItems(HorizontalAlign.Start)
+    }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.Top)
+      .backgroundColor($r('app.color.surface'))
+
+      GlassPageHeader({ title: '设置' })
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
     .backgroundColor($r('app.color.surface'))
     .bindSheet(this.sheetMode !== 'none', this.settingSheet(), {
       height: this.sheetMode === 'cache' ? 560 : 360,

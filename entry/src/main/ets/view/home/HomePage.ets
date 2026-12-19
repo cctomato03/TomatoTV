@@ -10,8 +10,10 @@ import { BusKeys, EventBus } from '../../utils/EventBus';
 import { BrowseParam, MediaParam, Routes, SourceEditParam } from '../../navigation/AppNav';
 import { SourceCard } from '../../components/SourceCard';
 import { Symbols } from '../../components/Symbols';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 /** 首页（规范 §7.2）：标题 + 来源卡片 + 固定“添加存储”主按钮 */
 @Component
@@ -24,6 +26,8 @@ export struct HomePage {
   @State fabLeft: boolean = false;
   @State historyVisible: boolean = false;
   @State historyRecords: PlayHistoryRecord[] = [];
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   private container: AppContainer = AppContainer.get();
   private historyStore: PlayHistoryStore = new PlayHistoryStore();
   private onSourcesChanged: () => void = () => {
@@ -209,34 +213,25 @@ export struct HomePage {
     .alignItems(VerticalAlign.Center)
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       Column() {
-        Row({ space: 8 }) {
-          Text('存储库')
-            .fontSize(30)
-            .fontWeight(FontWeight.Bold)
-            .fontColor($r('app.color.text_primary'))
-          Blank()
-          Button({ type: ButtonType.Circle }) {
-            SymbolGlyph(Symbols.history())
-              .fontSize(20)
-              .fontColor([$r('app.color.text_primary')])
-          }
-          .width(40)
-          .height(40)
-          .backgroundColor($r('app.color.surface_card'))
-          .focusable(true)
-          .onClick(() => this.openHistory())
-          .accessibilityText('存储库播放记录')
-        }
-        .width('100%')
-        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
-
         if (this.sources.length === 0) {
-          Blank()
+          Column() {
+            Column().height(this.headerHeightVp())
+            Blank()
+          }
+          .width('100%')
+          .layoutWeight(1)
         } else {
           List({ space: 12 }) {
+            ListItem() {
+              Column().height(this.headerHeightVp())
+            }
             ForEach(this.sources, (item: FileSource) => {
               ListItem() {
                 SourceCard({
@@ -261,6 +256,20 @@ export struct HomePage {
       .height('100%')
       .padding({ bottom: 84 })
       .backgroundColor($r('app.color.surface'))
+
+      GlassPageHeader({ title: '存储库' }) {
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(Symbols.history())
+            .fontSize(20)
+            .fontColor([$r('app.color.text_primary')])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor($r('app.color.surface_card'))
+        .focusable(true)
+        .onClick(() => this.openHistory())
+        .accessibilityText('存储库播放记录')
+      }
 
       Row() {
         if (!this.fabLeft) {
@@ -289,6 +298,7 @@ export struct HomePage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
+    .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
     .bindSheet(this.historyVisible, this.historySheet(), {
       height: 520,
       dragBar: true,

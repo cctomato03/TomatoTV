@@ -9,10 +9,13 @@ import { Fmt } from '../../utils/Format';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 /** 文件信息 + 系统“打开方式”（规范 §6 其他类型路由） */
 @Component
 export struct FileInfoPage {
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
   private container: AppContainer = AppContainer.get();
@@ -89,6 +92,10 @@ export struct FileInfoPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
+      .padding({
+        top: this.getUIContext().px2vp(this.safeTopPx),
+        bottom: this.getUIContext().px2vp(this.contentBottomPx)
+      })
     }
     .title('文件信息')
     .backgroundColor($r('app.color.surface'))

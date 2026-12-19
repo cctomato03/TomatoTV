@@ -5,8 +5,10 @@ import { Breakpoint } from '../../utils/Breakpoint';
 import { MediaParam, Routes } from '../../navigation/AppNav';
 import { PreviewKind } from '../../model/FileKinds';
 import { Symbols } from '../../components/Symbols';
+import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { IptvParser } from '../../utils/IptvParser';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 /** 流媒体（规范扩展）：输入网络流地址后跳转视频播放页 */
 @Component
@@ -16,6 +18,8 @@ export struct MediaStreamPage {
   @State url: string = '';
   @State focused: boolean = false;
   @State history: StreamLink[] = [];
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
   private container: AppContainer = AppContainer.get();
   private historyStore: StreamHistoryStore = new StreamHistoryStore();
@@ -87,141 +91,147 @@ export struct MediaStreamPage {
     return name;
   }
 
+  private headerHeightVp(): number {
+    return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
   build() {
-    Scroll() {
+    Stack({ alignContent: Alignment.Top }) {
+    Column() {
       Column() {
-        Column() {
-          Row({ space: 8 }) {
-            Column({ space: 2 }) {
-              Text('流媒体')
-                .fontSize(28)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('app.color.text_primary'))
-            }
-            .alignItems(HorizontalAlign.Start)
-            Blank()
-          }
-          .width('100%')
-          .padding({ top: 16, bottom: 20 })
-
-          Column({ space: 12 }) {
-            Row({ space: 8 }) {
-              SymbolGlyph(Symbols.link())
-                .fontSize(18)
-                .fontColor([$r('app.color.text_secondary')])
-              TextInput({ text: this.url, placeholder: 'https://example.com/live.m3u8',
-                controller: this.inputController })
-                .layoutWeight(1)
-                .height(44)
-                .fontSize(14)
-                .backgroundColor(Color.Transparent)
-                .onChange((value: string) => {
-                  this.url = value;
-                })
-                .onSubmit(() => {
-                  // 键盘“完成”只收起键盘，不直接打开链接
-                  this.inputController.stopEditing();
-                })
-            }
-            .width('100%')
-            .padding({ left: 12, right: 12 })
-            .backgroundColor($r('app.color.surface_card'))
-            .borderRadius($r('app.float.radius_small'))
-            .border({
-              width: 1,
-              color: this.focused ? $r('app.color.brand') : Color.Transparent
-            })
-            .onFocus(() => {
-              this.focused = true;
-            })
-            .onBlur(() => {
-              this.focused = false;
-            })
-
-            Button('打开链接')
-              .type(ButtonType.Capsule)
-              .height(46)
-              .width('100%')
-              .backgroundColor($r('app.color.brand'))
-              .fontColor(Color.White)
-              .focusable(true)
-              .enabled(this.url.trim().length > 0)
-              .onClick(() => this.openUrl())
-          }
-          .width('100%')
-          .padding(16)
-          .backgroundColor($r('app.color.surface_card'))
-          .borderRadius($r('app.float.radius_card'))
-
-          Text('支持 HTTP(S)、RTSP、RTMP、UDP 等常见流媒体地址。')
-            .fontSize(12)
-            .fontColor($r('app.color.text_secondary'))
-            .width('100%')
-            .padding({ top: 12 })
-
-          if (this.history.length > 0) {
-            Column({ space: 8 }) {
-              Text('最近链接')
-                .fontSize(13)
-                .fontColor($r('app.color.text_secondary'))
-                .width('100%')
-                .padding({ top: 16 })
-
-              ForEach(this.history, (item: StreamLink, index: number) => {
-                Row({ space: 8 }) {
-                  Column({ space: 2 }) {
-                    Text(item.name)
-                      .fontSize(14)
-                      .fontColor($r('app.color.text_primary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                    Text(item.url)
-                      .fontSize(11)
-                      .fontColor($r('app.color.text_secondary'))
-                      .maxLines(1)
-                      .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      .width('100%')
-                  }
+        Scroll() {
+          Column() {
+            Column().height(this.headerHeightVp() + 16)
+            Column({ space: 12 }) {
+              Row({ space: 4 }) {
+                SymbolGlyph(Symbols.link())
+                  .fontSize(18)
+                  .fontColor([$r('app.color.text_secondary')])
+                TextInput({ text: this.url, placeholder: 'https://example.com/live.m3u8',
+                  controller: this.inputController })
                   .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                  .onClick(() => {
-                    // 仅回填到输入框，由用户确认或编辑后再点击“打开链接”
-                    this.url = item.url;
-                  })
-
-                  Button({ type: ButtonType.Circle }) {
-                    SymbolGlyph(Symbols.trash())
-                      .fontSize(18)
-                      .fontColor([$r('app.color.text_secondary')])
-                  }
-                  .width(36)
-                  .height(36)
+                  .height(44)
+                  .fontSize(14)
+                  .padding({ left: 0, right: 0 })
                   .backgroundColor(Color.Transparent)
-                  .onClick(() => this.removeHistory(item.url))
-                  .accessibilityText('删除链接')
-                }
+                  .onChange((value: string) => {
+                    this.url = value;
+                  })
+                  .onSubmit(() => {
+                    this.inputController.stopEditing();
+                  })
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12 })
+              .backgroundColor($r('app.color.surface_card'))
+              .borderRadius($r('app.float.radius_small'))
+              .border({
+                width: 1,
+                color: this.focused ? $r('app.color.brand') : Color.Transparent
+              })
+              .onFocus(() => {
+                this.focused = true;
+              })
+              .onBlur(() => {
+                this.focused = false;
+              })
+
+              Button('打开链接')
+                .type(ButtonType.Capsule)
+                .height(46)
                 .width('100%')
-                .padding({ left: 12, right: 8, top: 10, bottom: 10 })
-                .backgroundColor($r('app.color.surface_card'))
-                .borderRadius($r('app.float.radius_small'))
-              }, (item: StreamLink, index: number) => `${item.url}_${index}`)
+                .backgroundColor($r('app.color.brand'))
+                .fontColor(Color.White)
+                .focusable(true)
+                .enabled(this.url.trim().length > 0)
+                .onClick(() => this.openUrl())
             }
             .width('100%')
+            .padding(16)
+            .backgroundColor($r('app.color.surface_card'))
+            .borderRadius($r('app.float.radius_card'))
+
+            Text('支持 HTTP(S)、RTSP、RTMP、UDP 等常见流媒体地址。')
+              .fontSize(12)
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .padding({ top: 12 })
+
+            if (this.history.length > 0) {
+              Column({ space: 8 }) {
+                Text('最近链接')
+                  .fontSize(13)
+                  .fontColor($r('app.color.text_secondary'))
+                  .width('100%')
+                  .padding({ top: 16 })
+
+                ForEach(this.history, (item: StreamLink, index: number) => {
+                  Row({ space: 8 }) {
+                    Column({ space: 2 }) {
+                      Text(item.name)
+                        .fontSize(14)
+                        .fontColor($r('app.color.text_primary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                      Text(item.url)
+                        .fontSize(11)
+                        .fontColor($r('app.color.text_secondary'))
+                        .maxLines(1)
+                        .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        .width('100%')
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+                    .onClick(() => {
+                      this.url = item.url;
+                    })
+
+                    Button({ type: ButtonType.Circle }) {
+                      SymbolGlyph(Symbols.trash())
+                        .fontSize(18)
+                        .fontColor([$r('app.color.text_secondary')])
+                    }
+                    .width(36)
+                    .height(36)
+                    .backgroundColor(Color.Transparent)
+                    .onClick(() => this.removeHistory(item.url))
+                    .accessibilityText('删除链接')
+                  }
+                  .width('100%')
+                  .padding({ left: 12, right: 8, top: 10, bottom: 10 })
+                  .backgroundColor($r('app.color.surface_card'))
+                  .borderRadius($r('app.float.radius_small'))
+                }, (item: StreamLink, index: number) => `${item.url}_${index}`)
+              }
+              .width('100%')
+            }
+            Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 8)
           }
+          .width('100%')
+          .alignItems(HorizontalAlign.Start)
+          .padding({ bottom: 20 })
         }
+        .layoutWeight(1)
         .width('100%')
-        .constraintSize({ maxWidth: this.breakpoint === Breakpoint.SM ? '100%' : 720 })
-        .padding({ left: 16, right: 16, bottom: 20 })
-        .alignItems(HorizontalAlign.Start)
+        .align(Alignment.Top)
+        .scrollBar(BarState.Off)
       }
       .width('100%')
-      .alignItems(HorizontalAlign.Center)
+      .layoutWeight(1)
+      .constraintSize({ maxWidth: this.breakpoint === Breakpoint.SM ? '100%' : 720 })
+      .padding({ left: 16, right: 16 })
     }
     .width('100%')
     .height('100%')
-    .align(Alignment.Top)
-    .scrollBar(BarState.Off)
+    .justifyContent(FlexAlign.Start)
+    .alignItems(HorizontalAlign.Center)
+    .backgroundColor($r('app.color.surface'))
+
+      GlassPageHeader({ title: '流媒体' })
+    }
+    .width('100%')
+    .height('100%')
     .backgroundColor($r('app.color.surface'))
   }
 

@@ -6,6 +6,8 @@ const KEY_BOTTOM: string = 'safeAreaBottom';
 const KEY_VIDEO_FULLSCREEN: string = 'videoFullscreenActive';
 /** 播放器页面（视频/音频）全屏期间隐藏底部 TabBar */
 const KEY_PLAYER_IMMERSIVE: string = 'playerImmersiveActive';
+/** 页面内容底部需要避让的高度（px）：TabBar + 底部手势区 */
+const KEY_CONTENT_BOTTOM: string = 'contentBottomPx';
 
 /**
  * 全局沉浸式布局下的安全区（状态栏/导航条）避让高度。
@@ -21,6 +23,7 @@ export class SafeArea {
   static readonly KEY_BOTTOM: string = KEY_BOTTOM;
   static readonly KEY_VIDEO_FULLSCREEN: string = KEY_VIDEO_FULLSCREEN;
   static readonly KEY_PLAYER_IMMERSIVE: string = KEY_PLAYER_IMMERSIVE;
+  static readonly KEY_CONTENT_BOTTOM: string = KEY_CONTENT_BOTTOM;
 
   /** 进入播放器页面：隐藏底部 TabBar，避免遮挡播放控件 */
   static enterPlayerImmersive(): void {

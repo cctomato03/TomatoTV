@@ -13,6 +13,7 @@ import { FileRow, FileTile } from '../../components/FileRow';
 import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 interface TrailItem {
   name: string;
@@ -46,6 +47,8 @@ export struct BrowsePage {
   @State sortMode: SortMode = 'nameAsc';
   @State trail: TrailItem[] = [];
   @State tvMode: boolean = false;
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
   private container: AppContainer = AppContainer.get();
   private sourceRef: FileSource = SourceFactory.blank(SourceType.LOCAL);
@@ -301,6 +304,10 @@ export struct BrowsePage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
+      .padding({
+        top: this.getUIContext().px2vp(this.safeTopPx),
+        bottom: this.getUIContext().px2vp(this.contentBottomPx)
+      })
     }
     .hideTitleBar(true)
     .onBackPressed((): boolean => {

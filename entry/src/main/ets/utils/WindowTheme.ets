@@ -20,7 +20,8 @@ export class WindowTheme {
     }
   }
 
-  private static apply(background: string, content: string): void {
+  private static apply(background: string, content: string,
+    navigationBackground: string = background): void {
     const win: window.Window | null = WindowTheme.mainWindow();
     if (win === null) {
       return;
@@ -28,7 +29,7 @@ export class WindowTheme {
     const properties: window.SystemBarProperties = {
       statusBarColor: background,
       statusBarContentColor: content,
-      navigationBarColor: background,
+      navigationBarColor: navigationBackground,
       navigationBarContentColor: content
     };
     win.setWindowSystemBarProperties(properties).catch((err: Error) => {
@@ -36,9 +37,9 @@ export class WindowTheme {
     });
   }
 
-  /** 普通页面：与 app.color.surface 一致 */
+  /** 普通页面：状态栏透明，让页面沉浸光感标题栏延伸到状态栏下方 */
   static light(): void {
-    WindowTheme.apply('#FFFBF8', '#241B18');
+    WindowTheme.apply('#00000000', '#241B18', '#FFFBF8');
   }
 
   /** 深色页面：保留系统栏，颜色与页面背景一致 */

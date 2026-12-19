@@ -10,6 +10,7 @@ import { PairingForm, PairingServer, PairingSession } from '../../utils/PairingS
 import { QrCode } from '../../utils/QrCode';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
+import { SafeArea } from '../../utils/SafeArea';
 
 interface FormErrors {
   name: string;
@@ -21,6 +22,8 @@ interface FormErrors {
 /** 添加/编辑存储（规范 §7.4） */
 @Component
 export struct SourceEditPage {
+  @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
+  @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: SourceEditParam = NavDefaults.sourceEdit();
 
@@ -429,6 +432,10 @@ export struct SourceEditPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
+      .padding({
+        top: this.getUIContext().px2vp(this.safeTopPx),
+        bottom: this.getUIContext().px2vp(this.contentBottomPx)
+      })
     }
     .title('存储')
     .backgroundColor($r('app.color.surface'))

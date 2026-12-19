@@ -32,18 +32,18 @@ struct Index {
   private libStack: NavPathStack = new NavPathStack();
   private streamStack: NavPathStack = new NavPathStack();
   private iptvStack: NavPathStack = new NavPathStack();
-  @State currentTab: number = 0;
+  @State @Watch('onLayoutStateChanged') currentTab: number = 0;
   /** 当前 Tab 是否已进入二级页面（有 Navigation 目的地） */
-  @State secondaryPage: boolean = false;
+  @State @Watch('onLayoutStateChanged') secondaryPage: boolean = false;
   @State breakpoint: Breakpoint = Breakpoint.SM;
   @State forceTv: boolean = false;
   /** 沉浸式全屏下，状态栏/导航条避让高度（px，来自 AppStorage；使用时转 vp） */
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
-  @StorageLink(SafeArea.KEY_BOTTOM) safeBottomPx: number = 0;
+  @StorageLink(SafeArea.KEY_BOTTOM) @Watch('onLayoutStateChanged') safeBottomPx: number = 0;
   /** 视频全屏播放期间不使用安全区 padding，画面直接铺满窗口 */
   @StorageLink(SafeArea.KEY_VIDEO_FULLSCREEN) videoFullscreen: boolean = false;
   /** 播放器页面全屏期间隐藏底部 TabBar */
-  @StorageLink(SafeArea.KEY_PLAYER_IMMERSIVE) playerImmersive: boolean = false;
+  @StorageLink(SafeArea.KEY_PLAYER_IMMERSIVE) @Watch('onLayoutStateChanged') playerImmersive: boolean = false;
   private onSettingsChanged: () => void = () => {
     this.applySettings();
   };
@@ -71,6 +71,7 @@ struct Index {
 
   aboutToAppear(): void {
     this.switchToDefaultTab();
+    this.syncContentBottom();
     this.applySettings();
     this.configureStack(this.libStack);
     this.configureStack(this.streamStack);
@@ -131,10 +132,6 @@ struct Index {
     return Layout.useSplit(this.breakpoint) ? NavigationMode.Split : NavigationMode.Stack;
   }
 
-  private contentBottomPad(): number {
-    return this.barHidden() ? 0 : 72;
-  }
-
   private navWidth(): number {
     return this.breakpoint === Breakpoint.TV ? 320 : 300;
   }
@@ -144,9 +141,22 @@ struct Index {
       return undefined;
     }
     return {
-      barBottomMargin: 8,
+      barBottomMargin: 8 + this.getUIContext().px2vp(this.safeBottomPx),
       systemMaterial: new uiMaterial.ImmersiveMaterial({})
     };
+  }
+
+  private onLayoutStateChanged(): void {
+    this.syncContentBottom();
+  }
+
+  /** 发布当前页面内容底部避让高度（px）：TabBar 高度 + 底部手势区 */
+  private syncContentBottom(): void {
+    let bottomPx: number = this.safeBottomPx;
+    if (!this.barHidden()) {
+      bottomPx += this.getUIContext().vp2px(64);
+    }
+    AppStorage.setOrCreate<number>(SafeArea.KEY_CONTENT_BOTTOM, bottomPx);
   }
 
   @Builder
@@ -177,7 +187,6 @@ struct Index {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.surface'))
-        .padding({ bottom: this.contentBottomPad() })
       }
       .tabBar(this.tabBarItem({ index: 0, title: '存储库', icon: Symbols.storage(), selected: this.currentTab === 0 }))
 
@@ -192,7 +201,6 @@ struct Index {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.surface'))
-        .padding({ bottom: this.contentBottomPad() })
       }
       .tabBar(this.tabBarItem({ index: 1, title: '流媒体', icon: Symbols.stream(), selected: this.currentTab === 1 }))
 
@@ -207,7 +215,6 @@ struct Index {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.surface'))
-        .padding({ bottom: this.contentBottomPad() })
       }
       .tabBar(this.tabBarItem({ index: 2, title: 'IPTV', icon: Symbols.tv(), selected: this.currentTab === 2 }))
 
@@ -218,7 +225,6 @@ struct Index {
         .width('100%')
         .height('100%')
         .backgroundColor($r('app.color.surface'))
-        .padding({ bottom: this.contentBottomPad() })
       }
       .tabBar(this.tabBarItem({ index: 3, title: '设置', icon: Symbols.settings(), selected: this.currentTab === 3 }))
     }
@@ -234,10 +240,6 @@ struct Index {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
-    .padding({
-      top: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeTopPx),
-      bottom: this.videoFullscreen ? 0 : this.getUIContext().px2vp(this.safeBottomPx)
-    })
     .onChange((index: number) => {
       this.currentTab = index;
       if (index === 1) {
