@@ -51,9 +51,9 @@ export struct GlassPageHeader {
     }
     .width('100%')
     .padding({ top: this.getUIContext().px2vp(this.safeTopPx) })
-    .backgroundColor('#59FFFBF8')
+    .backgroundColor($r('app.color.glass_header'))
     .backdropBlur(28)
-    .border({ width: { bottom: 1 }, color: '#0D000000' })
+    .border({ width: { bottom: 1 }, color: $r('app.color.divider') })
     .position({ x: 0, y: 0 })
   }
 }

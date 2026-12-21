@@ -4,6 +4,7 @@ import { AudioPlayMode } from '../../media/MediaTypes';
 import { BusKeys, EventBus } from '../../utils/EventBus';
 import { Symbols } from '../../components/Symbols';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
+import { AmbientBackground } from '../../components/AmbientBackground';
 import { SourceCacheStat } from '../../data/cache/RemoteCache';
 import { Fmt } from '../../utils/Format';
 import { ImageMemoryCache } from '../../utils/ImageMemoryCache';
@@ -172,6 +173,8 @@ export struct SettingsPage {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
+      AmbientBackground()
+
       Scroll() {
       Column({ space: 16 }) {
         Column().height(this.headerHeightVp())
@@ -399,7 +402,7 @@ export struct SettingsPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
-      .backgroundColor($r('app.color.surface'))
+      .backgroundColor(Color.Transparent)
 
       GlassPageHeader({ title: '设置' })
     }
@@ -419,11 +422,19 @@ export struct SettingsPage {
 
   @Builder
   section(title: string) {
-    Text(title)
-      .fontSize(13)
-      .fontColor($r('app.color.text_secondary'))
-      .width('100%')
-      .padding({ left: 4 })
+    Row({ space: 8 }) {
+      Column()
+        .width(4)
+        .height(14)
+        .borderRadius(2)
+        .linearGradient({ angle: 180, colors: [['#E54835', 0], ['#8B7CF6', 1]] })
+      Text(title)
+        .fontSize(13)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_secondary'))
+    }
+    .width('100%')
+    .padding({ left: 4 })
   }
 
   @Builder

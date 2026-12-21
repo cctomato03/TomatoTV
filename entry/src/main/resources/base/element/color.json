@@ -18,7 +18,7 @@
     },
     {
       "name": "surface",
-      "value": "#FFFBF8"
+      "value": "#FFF8EE"
     },
     {
       "name": "surface_card",
@@ -55,6 +55,50 @@
     {
       "name": "player_scrim",
       "value": "#99000000"
+    },
+    {
+      "name": "glass_header",
+      "value": "#59FFFBF8"
+    },
+    {
+      "name": "glass_card",
+      "value": "#CCFFFBF8"
+    },
+    {
+      "name": "glass_chip",
+      "value": "#26E54835"
+    },
+    {
+      "name": "tabbar_glass",
+      "value": "#1AFFFFFF"
+    },
+    {
+      "name": "tab_selected_bg",
+      "value": "#1FE54835"
+    },
+    {
+      "name": "tab_selected_border",
+      "value": "#33E54835"
+    },
+    {
+      "name": "ambient_start",
+      "value": "#FFF6E3"
+    },
+    {
+      "name": "ambient_mid",
+      "value": "#FFE2A8"
+    },
+    {
+      "name": "ambient_end",
+      "value": "#FFD2C6"
+    },
+    {
+      "name": "ambient_glow_brand",
+      "value": "#3DE54835"
+    },
+    {
+      "name": "ambient_glow_egg",
+      "value": "#4DFFC63D"
     }
   ]
 }

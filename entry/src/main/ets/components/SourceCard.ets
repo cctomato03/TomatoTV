@@ -21,10 +21,11 @@ export struct SourceCard {
           .fontSize(24)
           .fontColor([$r('app.color.brand')])
       }
-      .width(48)
-      .height(48)
-      .borderRadius($r('app.float.radius_small'))
-      .backgroundColor($r('app.color.brand_soft'))
+      .width(50)
+      .height(50)
+      .borderRadius(17)
+      .linearGradient({ angle: 135, colors: [[$r('app.color.brand_soft'), 0], [$r('app.color.surface_card'), 1]] })
+      .shadow({ radius: 10, color: '#26E54835', offsetX: 0, offsetY: 4 })
       .justifyContent(FlexAlign.Center)
 
       Column({ space: 4 }) {
@@ -67,12 +68,15 @@ export struct SourceCard {
     }
     .width('100%')
     .padding(16)
-    .borderRadius($r('app.float.radius_card'))
-    .backgroundColor($r('app.color.surface_card'))
+    .borderRadius(22)
+    .backgroundColor($r('app.color.glass_card'))
     .border({
       width: this.focused ? 2 : 1,
-      color: this.focused ? $r('app.color.focus_stroke') : $r('app.color.divider')
+      color: this.focused ? $r('app.color.focus_stroke') : $r('app.color.tab_selected_border')
     })
+    .shadow({ radius: 18, color: '#14000000', offsetX: 0, offsetY: 6 })
+    .scale({ x: this.focused ? 1.02 : 1, y: this.focused ? 1.02 : 1 })
+    .animation({ duration: 200, curve: Curve.EaseOut })
     .focusable(true)
     .focusOnTouch(false)
     .onFocus(() => {

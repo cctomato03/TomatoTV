@@ -1,60 +1,29 @@
 {
   "color": [
-    {
-      "name": "start_window_background",
-      "value": "#1C1512"
-    },
-    {
-      "name": "brand",
-      "value": "#FF6A55"
-    },
-    {
-      "name": "brand_pressed",
-      "value": "#E54835"
-    },
-    {
-      "name": "brand_soft",
-      "value": "#3A2320"
-    },
-    {
-      "name": "surface",
-      "value": "#1C1512"
-    },
-    {
-      "name": "surface_card",
-      "value": "#251C18"
-    },
-    {
-      "name": "surface_dark",
-      "value": "#120D0B"
-    },
-    {
-      "name": "text_primary",
-      "value": "#F6EDE9"
-    },
-    {
-      "name": "text_secondary",
-      "value": "#B9A79F"
-    },
-    {
-      "name": "text_tertiary",
-      "value": "#8C7A72"
-    },
-    {
-      "name": "divider",
-      "value": "#33241F"
-    },
-    {
-      "name": "focus_stroke",
-      "value": "#FF6A55"
-    },
-    {
-      "name": "player_backdrop",
-      "value": "#0A0706"
-    },
-    {
-      "name": "player_scrim",
-      "value": "#B3000000"
-    }
+    { "name": "start_window_background", "value": "#120D0B" },
+    { "name": "brand", "value": "#FF7A63" },
+    { "name": "brand_pressed", "value": "#E54835" },
+    { "name": "brand_soft", "value": "#3A221D" },
+    { "name": "surface", "value": "#14100E" },
+    { "name": "surface_card", "value": "#201A17" },
+    { "name": "surface_dark", "value": "#0D0908" },
+    { "name": "text_primary", "value": "#F7F0EB" },
+    { "name": "text_secondary", "value": "#B8A8A0" },
+    { "name": "text_tertiary", "value": "#8C7B73" },
+    { "name": "divider", "value": "#2E2622" },
+    { "name": "focus_stroke", "value": "#FF9A86" },
+    { "name": "player_backdrop", "value": "#090605" },
+    { "name": "player_scrim", "value": "#99000000" },
+    { "name": "glass_header", "value": "#7316100E" },
+    { "name": "glass_card", "value": "#CC201A17" },
+    { "name": "glass_chip", "value": "#33FF7A63" },
+    { "name": "tabbar_glass", "value": "#4D16100E" },
+    { "name": "tab_selected_bg", "value": "#33FF7A63" },
+    { "name": "tab_selected_border", "value": "#4DFF7A63" },
+    { "name": "ambient_start", "value": "#17110C" },
+    { "name": "ambient_mid", "value": "#2A1D10" },
+    { "name": "ambient_end", "value": "#241318" },
+    { "name": "ambient_glow_brand", "value": "#3DE54835" },
+    { "name": "ambient_glow_egg", "value": "#40FFC63D" }
   ]
 }

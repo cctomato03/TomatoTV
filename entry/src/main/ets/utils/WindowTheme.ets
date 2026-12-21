@@ -1,10 +1,11 @@
 import { window } from '@kit.ArkUI';
+import { ConfigurationConstant } from '@kit.AbilityKit';
 import { AppContainer } from '../app/AppContainer';
 import { Logger } from './Logger';
 
 /**
  * 系统栏配色：让状态栏/导航栏颜色与当前页面背景一致。
- * 首页与普通页面用 surface（#FFFBF8），视频/图片页使用沉浸式黑底，音频页用播放器深色底。
+ * 首页与普通页面系统栏全透明，让番茄鸡蛋背景铺满；视频/图片页使用沉浸式黑底，音频页用播放器深色底。
  */
 export class WindowTheme {
   private static mainWindow(): window.Window | null {
@@ -39,7 +40,14 @@ export class WindowTheme {
 
   /** 普通页面：状态栏透明，让页面沉浸光感标题栏延伸到状态栏下方 */
   static light(): void {
-    WindowTheme.apply('#00000000', '#241B18', '#FFFBF8');
+    const context = AppContainer.get().context();
+    const dark: boolean = context !== null &&
+      context.config.colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    if (dark) {
+      WindowTheme.apply('#00000000', '#F7F0EB', '#00000000');
+    } else {
+      WindowTheme.apply('#00000000', '#241B18', '#00000000');
+    }
   }
 
   /** 深色页面：保留系统栏，颜色与页面背景一致 */

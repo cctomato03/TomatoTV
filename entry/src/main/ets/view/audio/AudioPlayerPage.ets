@@ -2,6 +2,7 @@ import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { uiMaterial } from '@kit.ArkUI';
+import { image } from '@kit.ImageKit';
 import { AppContainer } from '../../app/AppContainer';
 import { FileEntry } from '../../model/FileEntry';
 import { PreviewKind } from '../../model/FileKinds';
@@ -34,6 +35,8 @@ export struct AudioPlayerPage {
   @State lyricLines: LyricLine[] = [];
   @State lyricIndex: number = -1;
   @State lyricsSynced: boolean = false;
+  /** 从封面提取的主色，用于进度/播放/歌词高亮 */
+  @State accentColor: string = '#E54835';
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
@@ -44,6 +47,7 @@ export struct AudioPlayerPage {
   private retriedCache: boolean = false;
   private playlistEntries: FileEntry[] = [];
   private lastLyricsRaw: string | null = null;
+  private lastArt: image.PixelMap | null = null;
   private lyricScroller: Scroller = new Scroller();
   private playlistScroller: Scroller = new Scroller();
   /** 随机播放队列：洗牌后依次消费，避免“随机”总是落到下一首 */
@@ -59,6 +63,9 @@ export struct AudioPlayerPage {
     this.engine.onChange((state: AudioState) => {
       this.audioState = state;
       this.speedLabel = PlaybackSpeeds.label(state.speed);
+      if (state.albumArt !== null && state.albumArt !== this.lastArt) {
+        this.updateAccentColor(state.albumArt);
+      }
       this.syncLyricsFromState(state);
       // 只有播放器本身失败才回退到整文件缓存；歌词缺失/查询失败不触发回退
       if (state.playbackError !== null && this.usedStream && !this.retriedCache) {
@@ -135,6 +142,64 @@ export struct AudioPlayerPage {
     backgroundTaskManager.stopBackgroundRunning(context).catch((err: Error) => {
       Logger.warn('AudioPlayerPage', '停止音频后台连续任务失败');
     });
+  }
+
+  private static hex2(value: number): string {
+    const text: string = Math.round(value).toString(16);
+    return text.length < 2 ? `0${text}` : text;
+  }
+
+  /** 从封面像素计算平均主色，失败时保留品牌色 */
+  private async updateAccentColor(pixelMap: image.PixelMap): Promise<void> {
+    this.lastArt = pixelMap;
+    try {
+      const info: image.ImageInfo = await pixelMap.getImageInfo();
+      const width: number = info.size.width;
+      const height: number = info.size.height;
+      if (width <= 0 || height <= 0) {
+        return;
+      }
+      const buffer: ArrayBuffer = new ArrayBuffer(width * height * 4);
+      await pixelMap.readPixelsToBuffer(buffer);
+      const data: Uint8Array = new Uint8Array(buffer);
+      const pixelCount: number = width * height;
+      const step: number = Math.max(1, Math.floor(pixelCount / 4000)) * 4;
+      let r: number = 0;
+      let g: number = 0;
+      let b: number = 0;
+      let count: number = 0;
+      for (let i = 0; i + 3 < data.length; i += step) {
+        const alpha: number = data[i + 3];
+        if (alpha < 128) {
+          continue;
+        }
+        const rr: number = data[i];
+        const gg: number = data[i + 1];
+        const bb: number = data[i + 2];
+        const lum: number = (rr * 299 + gg * 587 + bb * 114) / 1000;
+        if (lum < 24 || lum > 236) {
+          continue;
+        }
+        r += rr;
+        g += gg;
+        b += bb;
+        count++;
+      }
+      if (count === 0) {
+        return;
+      }
+      const avgR: number = r / count;
+      const avgG: number = g / count;
+      const avgB: number = b / count;
+      const max: number = Math.max(avgR, avgG, avgB);
+      const boost: number = max > 0 ? Math.min(1.35, 180 / max) : 1;
+      const satR: number = Math.min(255, (avgR + (avgR - (avgR + avgG + avgB) / 3) * 0.35) * boost);
+      const satG: number = Math.min(255, (avgG + (avgG - (avgR + avgG + avgB) / 3) * 0.35) * boost);
+      const satB: number = Math.min(255, (avgB + (avgB - (avgR + avgG + avgB) / 3) * 0.35) * boost);
+      this.accentColor = `#${AudioPlayerPage.hex2(satR)}${AudioPlayerPage.hex2(satG)}${AudioPlayerPage.hex2(satB)}`;
+    } catch (err) {
+      Logger.warn('AudioPlayerPage', '提取封面主色失败');
+    }
   }
 
   /** 歌词变化时重新解析；播放位置变化时滚动到当前行 */
@@ -499,7 +564,7 @@ export struct AudioPlayerPage {
               step: 1
             })
               .width('100%')
-              .selectedColor($r('app.color.brand'))
+              .selectedColor(this.accentColor)
               .onChange((value: number, mode: SliderChangeMode) => {
                 if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
                   this.engine.seekTo(value);
@@ -535,7 +600,7 @@ export struct AudioPlayerPage {
               }
               .width(72)
               .height(72)
-              .backgroundColor($r('app.color.brand'))
+              .backgroundColor(this.accentColor)
               .border({ width: 1, color: '#66FFFFFF' })
               .shadow({ radius: 16, color: '#33000000', offsetX: 0, offsetY: 4 })
               .onClick(() => {
@@ -605,7 +670,7 @@ export struct AudioPlayerPage {
             adaptiveColor: AdaptiveColor.AVERAGE
           })
           .borderRadius(24)
-          .border({ width: 1, color: '#80FFFFFF' })
+          .border({ width: 1, color: `${this.accentColor}66` })
           .shadow({ radius: 22, color: '#1F000000', offsetX: 0, offsetY: 6 })
           .margin({ bottom: 12 })
         }
@@ -674,7 +739,7 @@ export struct AudioPlayerPage {
               Text(line.text)
                 .fontSize(index === this.lyricIndex ? 17 : 15)
                 .fontWeight(index === this.lyricIndex ? FontWeight.Medium : FontWeight.Normal)
-                .fontColor(index === this.lyricIndex ? $r('app.color.brand') :
+                 .fontColor(index === this.lyricIndex ? this.accentColor :
                   $r('app.color.text_secondary'))
                 .opacity(index === this.lyricIndex ? 1 : 0.6)
                 .textAlign(TextAlign.Center)

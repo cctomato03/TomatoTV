@@ -6,6 +6,7 @@ import { MediaParam, Routes } from '../../navigation/AppNav';
 import { PreviewKind } from '../../model/FileKinds';
 import { Symbols } from '../../components/Symbols';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
+import { AmbientBackground } from '../../components/AmbientBackground';
 import { IptvParser } from '../../utils/IptvParser';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
@@ -36,6 +37,12 @@ export struct MediaStreamPage {
     setTimeout(() => {
       this.getUIContext().getFocusController().clearFocus();
     }, 80);
+  }
+
+  private applyProtocol(protocol: string): void {
+    const prefix: string = `${protocol.toLowerCase()}://`;
+    const index: number = this.url.indexOf('://');
+    this.url = index >= 0 ? prefix + this.url.substring(index + 3) : prefix + this.url;
   }
 
   private openUrl(): void {
@@ -97,6 +104,8 @@ export struct MediaStreamPage {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
+      AmbientBackground()
+
     Column() {
       Column() {
         Scroll() {
@@ -135,6 +144,19 @@ export struct MediaStreamPage {
               .onBlur(() => {
                 this.focused = false;
               })
+
+              Row({ space: 8 }) {
+                ForEach(['HTTP', 'RTSP', 'RTMP', 'UDP'], (protocol: string) => {
+                  Text(protocol)
+                    .fontSize(11)
+                    .fontColor($r('app.color.brand'))
+                    .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                    .backgroundColor($r('app.color.glass_chip'))
+                    .borderRadius(12)
+                    .onClick(() => this.applyProtocol(protocol))
+                }, (protocol: string) => protocol)
+              }
+              .width('100%')
 
               Button('打开链接')
                 .type(ButtonType.Capsule)
@@ -226,7 +248,7 @@ export struct MediaStreamPage {
     .height('100%')
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor($r('app.color.surface'))
+    .backgroundColor(Color.Transparent)
 
       GlassPageHeader({ title: '流媒体' })
     }

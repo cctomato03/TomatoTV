@@ -317,7 +317,6 @@ export struct BrowsePage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
-      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
 
       GlassPageHeader({ title: this.pageTitle(), titleSize: 20, showBack: true,
         onBack: () => {
@@ -571,6 +570,7 @@ export struct BrowsePage {
       }
       .width('100%')
       .height('100%')
+      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) + 8 })
       .cachedCount(12)
       .scrollBar(BarState.Auto)
       .onScrollIndex((start: number) => {
@@ -601,7 +601,8 @@ export struct BrowsePage {
     .columnsTemplate(this.gridTemplate())
     .columnsGap(12)
     .rowsGap(12)
-    .padding({ left: 12, right: 12, top: this.headerHeightVp() })
+    .padding({ left: 12, right: 12, top: this.headerHeightVp(),
+      bottom: this.getUIContext().px2vp(this.contentBottomPx) + 8 })
     .layoutWeight(1)
     .scrollBar(BarState.Auto)
   }

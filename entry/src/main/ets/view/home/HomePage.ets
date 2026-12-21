@@ -11,6 +11,7 @@ import { BrowseParam, MediaParam, Routes, SourceEditParam } from '../../navigati
 import { SourceCard } from '../../components/SourceCard';
 import { Symbols } from '../../components/Symbols';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
+import { AmbientBackground } from '../../components/AmbientBackground';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
@@ -26,6 +27,7 @@ export struct HomePage {
   @State fabLeft: boolean = false;
   @State historyVisible: boolean = false;
   @State historyRecords: PlayHistoryRecord[] = [];
+  @State continueRecord: PlayHistoryRecord | null = null;
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   private container: AppContainer = AppContainer.get();
@@ -48,6 +50,7 @@ export struct HomePage {
     if (context !== null) {
       this.historyStore.init(context);
     }
+    this.loadContinue();
     EventBus.on(BusKeys.SOURCES_CHANGED, this.onSourcesChanged);
     this.startHandTracking();
   }
@@ -111,6 +114,18 @@ export struct HomePage {
   private addSource(): void {
     const param: SourceEditParam = { sourceId: '', initialType: SourceType.WEBDAV, isNew: true };
     this.stack.pushPathByName(Routes.SOURCE_EDIT, param);
+  }
+
+  private loadContinue(): void {
+    this.historyRecords = this.historyStore.list(PlayHistoryScope.STORAGE);
+    this.continueRecord = this.historyRecords.length > 0 ? this.historyRecords[0] : null;
+  }
+
+  private playContinue(): void {
+    const record: PlayHistoryRecord | null = this.continueRecord;
+    if (record !== null) {
+      this.playHistory(record);
+    }
   }
 
   private openHistory(): void {
@@ -183,14 +198,34 @@ export struct HomePage {
     });
   }
 
-  /** 左滑露出的操作区：编辑 / 删除（内置来源不可删除） */
+  private duplicateSource(source: FileSource): void {
+    this.container.sourceStore.duplicate(source).then((stored: FileSource) => {
+      this.reload();
+      EventBus.emit(BusKeys.SOURCES_CHANGED);
+      promptAction.showToast({ message: `已创建副本「${stored.name}」` });
+    }).catch((err: Error) => {
+      Logger.error('HomePage', '复制来源失败', err);
+      promptAction.showToast({ message: '复制失败，请稍后重试' });
+    });
+  }
+
+  /** 左滑露出的操作区：复制 / 编辑 / 删除（内置来源不可删除） */
   @Builder
   swipeActions(source: FileSource) {
-    Row({ space: 10 }) {
+    Row({ space: 8 }) {
+      Button('复制')
+        .type(ButtonType.Capsule)
+        .height('72%')
+        .padding({ left: 14, right: 14 })
+        .fontSize(14)
+        .fontColor($r('app.color.brand'))
+        .backgroundColor($r('app.color.brand_soft'))
+        .onClick(() => this.duplicateSource(source))
+        .accessibilityText('复制存储配置')
       Button('编辑')
         .type(ButtonType.Capsule)
         .height('72%')
-        .padding({ left: 18, right: 18 })
+        .padding({ left: 14, right: 14 })
         .fontSize(14)
         .fontColor(Color.White)
         .backgroundColor($r('app.color.brand'))
@@ -200,7 +235,7 @@ export struct HomePage {
         Button('删除')
           .type(ButtonType.Capsule)
           .height('72%')
-          .padding({ left: 18, right: 18 })
+          .padding({ left: 14, right: 14 })
           .fontSize(14)
           .fontColor($r('app.color.brand'))
           .backgroundColor($r('app.color.surface_card'))
@@ -219,6 +254,8 @@ export struct HomePage {
 
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
+      AmbientBackground()
+
       Column() {
         if (this.sources.length === 0) {
           Column() {
@@ -231,6 +268,12 @@ export struct HomePage {
           List({ space: 12 }) {
             ListItem() {
               Column().height(this.headerHeightVp())
+            }
+            if (this.continueRecord !== null) {
+              ListItem() {
+                this.continueCard()
+              }
+              .padding({ left: 16, right: 16 })
             }
             ForEach(this.sources, (item: FileSource) => {
               ListItem() {
@@ -245,6 +288,9 @@ export struct HomePage {
               .padding({ left: 16, right: 16 })
               .swipeAction({ end: this.swipeActions(item), edgeEffect: SwipeEdgeEffect.Spring })
             }, (item: FileSource) => item.id)
+            ListItem() {
+              Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 16)
+            }
           }
           .width('100%')
           .layoutWeight(1)
@@ -254,8 +300,7 @@ export struct HomePage {
       }
       .width('100%')
       .height('100%')
-      .padding({ bottom: 84 })
-      .backgroundColor($r('app.color.surface'))
+      .backgroundColor(Color.Transparent)
 
       GlassPageHeader({ title: '存储库' }) {
         Button({ type: ButtonType.Circle }) {
@@ -292,13 +337,12 @@ export struct HomePage {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16, bottom: 16 })
+      .padding({ left: 16, right: 16, bottom: this.getUIContext().px2vp(this.contentBottomPx) + 16 })
       .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
-    .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
     .bindSheet(this.historyVisible, this.historySheet(), {
       height: 520,
       dragBar: true,
@@ -308,6 +352,70 @@ export struct HomePage {
         this.historyVisible = false;
       }
     })
+  }
+
+  @Builder
+  continueCard() {
+    Column({ space: 12 }) {
+      Row({ space: 6 }) {
+        SymbolGlyph(Symbols.play())
+          .fontSize(14)
+          .fontColor([$r('app.color.brand')])
+        Text('继续播放')
+          .fontSize(13)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.brand'))
+        Blank()
+        Text('最近观看')
+          .fontSize(11)
+          .fontColor($r('app.color.text_secondary'))
+      }
+      .width('100%')
+
+      Row({ space: 12 }) {
+        Column() {
+          SymbolGlyph(Symbols.video())
+            .fontSize(26)
+            .fontColor([Color.White])
+        }
+        .width(52)
+        .height(52)
+        .borderRadius(16)
+        .linearGradient({ angle: 135, colors: [['#E54835', 0], ['#F08A5D', 1]] })
+        .justifyContent(FlexAlign.Center)
+
+        Column({ space: 4 }) {
+          Text(this.continueRecord !== null ? this.continueRecord.title : '')
+            .fontSize(16)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+          Text(this.continueRecord !== null ? this.continueRecord.path : '')
+            .fontSize(12)
+            .fontColor($r('app.color.text_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+
+        SymbolGlyph(Symbols.forward())
+          .fontSize(18)
+          .fontColor([$r('app.color.brand')])
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding(16)
+    .backgroundColor($r('app.color.glass_card'))
+    .borderRadius(22)
+    .border({ width: 1, color: $r('app.color.tab_selected_border') })
+    .shadow({ radius: 20, color: '#1AE54835', offsetX: 0, offsetY: 8 })
+    .onClick(() => this.playContinue())
   }
 
   @Builder

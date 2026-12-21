@@ -18,6 +18,7 @@ import { AudioPlayerPage } from '../view/audio/AudioPlayerPage';
 import { Symbols } from '../components/Symbols';
 import { Logger } from '../utils/Logger';
 import { SafeArea } from '../utils/SafeArea';
+import { AmbientBackground } from '../components/AmbientBackground';
 
 interface TabBarItemConfig {
   index: number;
@@ -161,13 +162,21 @@ struct Index {
 
   @Builder
   tabBarItem($$: TabBarItemConfig) {
-    Column({ space: 2 }) {
-      SymbolGlyph($$.icon)
-        .fontSize(22)
-        .fontColor([$$.selected ? $r('app.color.brand') : $r('app.color.text_secondary')])
-      Text($$.title)
-        .fontSize(10)
-        .fontColor($$.selected ? $r('app.color.brand') : $r('app.color.text_secondary'))
+    Column() {
+      Column({ space: 3 }) {
+        SymbolGlyph($$.icon)
+          .fontSize($$.selected ? 22 : 20)
+          .fontColor([$$.selected ? $r('app.color.brand') : $r('app.color.text_secondary')])
+        Text($$.title)
+          .fontSize(10)
+          .fontWeight($$.selected ? FontWeight.Medium : FontWeight.Normal)
+          .fontColor($$.selected ? $r('app.color.brand') : $r('app.color.text_secondary'))
+      }
+      .padding({ left: 16, right: 16, top: 7, bottom: 7 })
+      .borderRadius(20)
+      .backgroundColor($$.selected ? $r('app.color.tab_selected_bg') : Color.Transparent)
+      .border({ width: 1, color: $$.selected ? $r('app.color.tab_selected_border') : Color.Transparent })
+      .animation({ duration: 220, curve: Curve.EaseOut })
     }
     .width('100%')
     .height('100%')
@@ -175,7 +184,9 @@ struct Index {
   }
 
   build() {
-    Tabs({ barPosition: BarPosition.End, index: $$this.currentTab }) {
+    Stack() {
+      AmbientBackground()
+      Tabs({ barPosition: BarPosition.End, index: $$this.currentTab }) {
       TabContent() {
         Navigation(this.libStack) {
           HomePage({ stack: this.libStack, breakpoint: this.breakpoint })
@@ -186,7 +197,7 @@ struct Index {
         .navBarWidth(this.navWidth())
         .width('100%')
         .height('100%')
-        .backgroundColor($r('app.color.surface'))
+        .backgroundColor(Color.Transparent)
       }
       .tabBar(this.tabBarItem({ index: 0, title: '存储库', icon: Symbols.storage(), selected: this.currentTab === 0 }))
 
@@ -200,7 +211,7 @@ struct Index {
         .navBarWidth(this.navWidth())
         .width('100%')
         .height('100%')
-        .backgroundColor($r('app.color.surface'))
+        .backgroundColor(Color.Transparent)
       }
       .tabBar(this.tabBarItem({ index: 1, title: '流媒体', icon: Symbols.stream(), selected: this.currentTab === 1 }))
 
@@ -214,7 +225,7 @@ struct Index {
         .navBarWidth(this.navWidth())
         .width('100%')
         .height('100%')
-        .backgroundColor($r('app.color.surface'))
+        .backgroundColor(Color.Transparent)
       }
       .tabBar(this.tabBarItem({ index: 2, title: 'IPTV', icon: Symbols.tv(), selected: this.currentTab === 2 }))
 
@@ -224,22 +235,22 @@ struct Index {
         }
         .width('100%')
         .height('100%')
-        .backgroundColor($r('app.color.surface'))
+        .backgroundColor(Color.Transparent)
       }
       .tabBar(this.tabBarItem({ index: 3, title: '设置', icon: Symbols.settings(), selected: this.currentTab === 3 }))
     }
     .barPosition(BarPosition.End)
     .barMode(BarMode.Fixed)
     .barOverlap(true)
-    .barHeight(this.barHidden() ? 0 : 56)
+    .barHeight(this.barHidden() ? 0 : 64)
     .barFloatingStyle(this.floatingTabStyle())
-    .barBackgroundColor('#1AFFFFFF')
+    .barBackgroundColor($r('app.color.tabbar_glass'))
     .barBackgroundBlurStyle(BlurStyle.Thin)
     .systemMaterial(new uiMaterial.ImmersiveMaterial({}))
     .scrollable(!this.barHidden())
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.surface'))
+    .backgroundColor(Color.Transparent)
     .onChange((index: number) => {
       this.currentTab = index;
       if (index === 1) {
@@ -258,6 +269,11 @@ struct Index {
         this.breakpoint = Layout.ofWidth(width, this.forceTv);
       }
     })
+    }
+    .width('100%')
+    .height('100%')
+    .backgroundColor($r('app.color.surface'))
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.TOP, SafeAreaEdge.BOTTOM])
   }
 
   @Builder

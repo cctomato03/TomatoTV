@@ -12,6 +12,7 @@ import { PreviewKind } from '../../model/FileKinds';
 import { EmptyState } from '../../components/EmptyState';
 import { Symbols } from '../../components/Symbols';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
+import { AmbientBackground } from '../../components/AmbientBackground';
 import { IptvParser } from '../../utils/IptvParser';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
@@ -386,6 +387,9 @@ export struct IptvPage {
       }
       .width('100%')
       .height(52)
+      .padding(6)
+      .borderRadius(12)
+      .linearGradient({ angle: 135, colors: [[$r('app.color.surface'), 0], [$r('app.color.brand_soft'), 1]] })
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
 
@@ -399,12 +403,14 @@ export struct IptvPage {
         .width('100%')
     }
     .width(this.cardWidthFor(this.cardColumns()))
-    .height(114)
+    .height(118)
     .padding({ left: 10, right: 10, top: 10, bottom: 8 })
     .margin({ bottom: 8 })
     .alignItems(HorizontalAlign.Center)
-    .backgroundColor($r('app.color.surface'))
-    .borderRadius($r('app.float.radius_small'))
+    .backgroundColor($r('app.color.glass_card'))
+    .borderRadius(18)
+    .border({ width: 1, color: $r('app.color.divider') })
+    .shadow({ radius: 14, color: '#14000000', offsetX: 0, offsetY: 5 })
     .focusable(true)
     .onClick(() => this.openChannel($$.channel))
   }
@@ -566,6 +572,8 @@ export struct IptvPage {
 
   build() {
     Stack({ alignContent: Alignment.Top }) {
+      AmbientBackground()
+
     Column() {
       if (this.loading) {
         Column({ space: 12 }) {
@@ -596,7 +604,7 @@ export struct IptvPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor($r('app.color.surface'))
+    .backgroundColor(Color.Transparent)
 
       GlassPageHeader({ title: 'IPTV' }) {
         Button({ type: ButtonType.Circle }) {

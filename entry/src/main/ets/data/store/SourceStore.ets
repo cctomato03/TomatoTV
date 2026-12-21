@@ -176,6 +176,65 @@ export class SourceStore implements SecretResolver {
     return stored;
   }
 
+  /** 复制配置：保留全部连接参数与密码，生成新 id 与不重复的名称 */
+  async duplicate(source: FileSource): Promise<FileSource> {
+    const copy: FileSource = SourceFactory.copy(source);
+    copy.id = SourceFactory.newId();
+    copy.builtIn = false;
+    copy.name = this.uniqueCopyName(source.name);
+    try {
+      copy.password = await this.passwordOf(source);
+    } catch (err) {
+      copy.password = '';
+      Logger.warn('SourceStore', '复制来源时读取密码失败');
+    }
+    const stored: FileSource = await this.save(copy);
+    this.moveAfter(stored.id, source.id);
+    return stored;
+  }
+
+  /** 把副本移动到原配置后面，保证在列表中紧邻可见 */
+  private moveAfter(id: string, anchorId: string): void {
+    let anchor: number = -1;
+    let current: number = -1;
+    for (let i = 0; i < this.items.length; i++) {
+      if (this.items[i].id === anchorId) {
+        anchor = i;
+      }
+      if (this.items[i].id === id) {
+        current = i;
+      }
+    }
+    if (anchor === -1 || current === -1) {
+      return;
+    }
+    const item: FileSource = this.items[current];
+    this.items.splice(current, 1);
+    const target: number = current < anchor ? anchor : anchor + 1;
+    this.items.splice(target, 0, item);
+    this.persist();
+  }
+
+  private uniqueCopyName(base: string): string {
+    const trimmed: string = base.trim().length > 0 ? base.trim() : '存储';
+    let candidate: string = `${trimmed} 副本`;
+    let index: number = 2;
+    while (this.findByName(candidate)) {
+      candidate = `${trimmed} 副本 ${index}`;
+      index++;
+    }
+    return candidate;
+  }
+
+  private findByName(name: string): boolean {
+    for (const item of this.items) {
+      if (item.name === name) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async remove(id: string): Promise<void> {
     const next: FileSource[] = [];
     for (const item of this.items) {
