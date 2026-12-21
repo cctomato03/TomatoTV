@@ -286,8 +286,6 @@ export struct BrowsePage {
     NavDestination() {
       Stack({ alignContent: Alignment.Top }) {
       Column() {
-        this.subHeader()
-
         if (this.refreshing) {
           Progress({ value: 100, total: 100, type: ProgressType.Linear })
             .width('100%')
@@ -300,11 +298,16 @@ export struct BrowsePage {
         } else if (this.errorText.length > 0) {
           this.errorView()
         } else if (this.entries.length === 0) {
-          EmptyState({
-            icon: Symbols.folder(),
-            title: FsErrorText.EMPTY,
-            description: '这个目录下没有可显示的内容'
-          })
+          Column() {
+            Column().height(this.headerHeightVp())
+            EmptyState({
+              icon: Symbols.folder(),
+              title: FsErrorText.EMPTY,
+              description: '这个目录下没有可显示的内容'
+            })
+          }
+          .width('100%')
+          .layoutWeight(1)
         } else if (this.viewMode === 'grid') {
           this.gridView()
         } else {
@@ -314,10 +317,7 @@ export struct BrowsePage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
-      .padding({
-        top: this.headerHeightVp(),
-        bottom: this.getUIContext().px2vp(this.contentBottomPx)
-      })
+      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) })
 
       GlassPageHeader({ title: this.pageTitle(), titleSize: 20, showBack: true,
         onBack: () => {
@@ -349,6 +349,17 @@ export struct BrowsePage {
             this.load(this.currentPath, true);
           })
           .accessibilityText('刷新')
+
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.sort())
+              .fontSize(18)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .bindMenu(this.sortMenu())
+          .accessibilityText('排序')
         }
       }
       }
@@ -482,6 +493,7 @@ export struct BrowsePage {
     }
     .width('100%')
     .layoutWeight(1)
+    .padding({ top: this.headerHeightVp() })
     .justifyContent(FlexAlign.Center)
   }
 
@@ -530,6 +542,7 @@ export struct BrowsePage {
     }
     .width('100%')
     .layoutWeight(1)
+    .padding({ top: this.headerHeightVp() })
     .justifyContent(FlexAlign.Center)
   }
 
@@ -541,6 +554,9 @@ export struct BrowsePage {
   listView() {
     Refresh({ refreshing: $$this.refreshing }) {
       List({ space: 2, scroller: this.scroller }) {
+        ListItem() {
+          Column().height(this.headerHeightVp())
+        }
         ForEach(this.entries, (item: FileEntry, index: number) => {
           ListItem() {
             FileRow({
@@ -585,7 +601,7 @@ export struct BrowsePage {
     .columnsTemplate(this.gridTemplate())
     .columnsGap(12)
     .rowsGap(12)
-    .padding({ left: 12, right: 12 })
+    .padding({ left: 12, right: 12, top: this.headerHeightVp() })
     .layoutWeight(1)
     .scrollBar(BarState.Auto)
   }

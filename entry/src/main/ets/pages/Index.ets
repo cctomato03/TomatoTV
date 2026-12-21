@@ -233,7 +233,7 @@ struct Index {
     .barOverlap(true)
     .barHeight(this.barHidden() ? 0 : 56)
     .barFloatingStyle(this.floatingTabStyle())
-    .barBackgroundColor('#14FFFFFF')
+    .barBackgroundColor('#1AFFFFFF')
     .barBackgroundBlurStyle(BlurStyle.Thin)
     .systemMaterial(new uiMaterial.ImmersiveMaterial({}))
     .scrollable(!this.barHidden())

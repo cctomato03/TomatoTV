@@ -106,6 +106,7 @@ export struct FileInfoPage {
       }
     }
     .backgroundColor($r('app.color.surface'))
+    .hideTitleBar(true)
   }
 
   @Builder

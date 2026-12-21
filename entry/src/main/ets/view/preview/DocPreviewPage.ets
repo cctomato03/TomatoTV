@@ -284,6 +284,7 @@ export struct DocPreviewPage {
       }
     }
     .backgroundColor($r('app.color.surface'))
+    .hideTitleBar(true)
   }
 
   @Builder

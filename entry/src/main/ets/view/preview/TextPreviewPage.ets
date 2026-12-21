@@ -134,5 +134,6 @@ export struct TextPreviewPage {
       }
     }
     .backgroundColor($r('app.color.surface'))
+    .hideTitleBar(true)
   }
 }

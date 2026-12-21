@@ -441,6 +441,7 @@ export struct SourceEditPage {
       }
     }
     .backgroundColor($r('app.color.surface'))
+    .hideTitleBar(true)
     .bindSheet($$this.pairingVisible, this.pairingSheet(), {
       height: 480,
       dragBar: true,
