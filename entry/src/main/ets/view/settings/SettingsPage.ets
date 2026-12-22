@@ -13,6 +13,10 @@ import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
 import { MaterialCompat } from '../../utils/MaterialCompat';
 import { Breakpoint, Layout } from '../../utils/Breakpoint';
+import { PairingForm, PairingPage, PairingServer, PairingSession } from '../../utils/PairingServer';
+import { QrCode } from '../../utils/QrCode';
+import { QrView } from '../../components/QrView';
+import { Logger } from '../../utils/Logger';
 
 const APP_VERSION: string = '1.0.0';
 
@@ -34,15 +38,19 @@ export struct SettingsPage {
   @State defaultTab: string = 'library';
   @State storageHistoryLimit: number = 50;
   @State iptvHistoryLimit: number = 50;
-  /** none / iptv / epg */
+  /** none / iptv / epg / cache / pairing */
   @State sheetMode: string = 'none';
   @State draftUrl: string = '';
+  @State pairingUrl: string = '';
+  @State pairingError: string = '';
+  @State qrMatrix: boolean[][] = [];
   @State cacheFileCount: number = 0;
   @State cacheTotalBytes: number = 0;
   @State cacheSources: SourceCacheStat[] = [];
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   private container: AppContainer = AppContainer.get();
+  private pairingServer: PairingServer | null = null;
 
   aboutToAppear(): void {
     WindowTheme.light();
@@ -79,6 +87,51 @@ export struct SettingsPage {
 
   private closeSheet(): void {
     this.sheetMode = 'none';
+    this.stopPairing();
+  }
+
+  /** 大屏下用手机扫码填写 IPTV 播放列表地址 */
+  private openIptvPairing(): void {
+    this.pairingError = '';
+    this.qrMatrix = [];
+    this.pairingUrl = '';
+    this.sheetMode = 'pairing';
+    const page: PairingPage = {
+      title: 'TomatoTV IPTV 播放列表',
+      hint: '填写 m3u / m3u8 / txt 播放列表地址后提交，提交后本链接失效。',
+      label: '播放列表地址',
+      placeholder: 'https://example.com/playlist.m3u'
+    };
+    const server: PairingServer = new PairingServer((form: PairingForm) => {
+      this.draftUrl = form.url.trim();
+    }, () => {
+      promptAction.showToast({ message: '已填入 IPTV 地址，请核对后保存' });
+      setTimeout(() => {
+        this.sheetMode = 'iptv';
+        this.stopPairing();
+      }, 400);
+    }, page);
+    this.pairingServer = server;
+    server.start().then((session: PairingSession) => {
+      this.pairingUrl = session.url;
+      this.qrMatrix = QrCode.encode(session.url) ?? [];
+      if (this.qrMatrix.length === 0) {
+        this.pairingError = '地址过长，无法生成二维码，请手动输入下面的地址';
+      }
+    }).catch((err: Error) => {
+      Logger.error('SettingsPage', '启动局域网服务失败', err);
+      this.pairingError = '无法启动局域网服务，请检查网络后重试';
+    });
+  }
+
+  private stopPairing(): void {
+    const server: PairingServer | null = this.pairingServer;
+    this.pairingServer = null;
+    this.pairingUrl = '';
+    this.qrMatrix = [];
+    if (server !== null) {
+      server.stop();
+    }
   }
 
   private saveSheet(): void {
@@ -268,13 +321,15 @@ export struct SettingsPage {
     .height('100%')
     .backgroundColor($r('app.color.surface'))
     .bindSheet(this.sheetMode !== 'none', this.settingSheet(), {
-      height: this.sheetMode === 'cache' ? 560 : 360,
+      height: this.sheetMode === 'cache' ? 560 :
+        (this.sheetMode === 'pairing' ? 620 : (this.sheetMode === 'iptv' && this.breakpoint !== Breakpoint.SM ? 430 : 360)),
       preferType: this.isWide() ? SheetType.CENTER : SheetType.BOTTOM,
       dragBar: true,
       showClose: false,
       systemMaterial: MaterialCompat.immersive(),
       onDisappear: () => {
         this.sheetMode = 'none';
+        this.stopPairing();
       }
     })
   }
@@ -563,9 +618,76 @@ export struct SettingsPage {
   settingSheet() {
     if (this.sheetMode === 'cache') {
       this.cacheSheet()
+    } else if (this.sheetMode === 'pairing') {
+      this.pairingSheet()
     } else {
       this.urlSheet()
     }
+  }
+
+  @Builder
+  pairingSheet() {
+    Column({ space: 12 }) {
+      Text('手机扫码填写')
+        .fontSize(18)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+
+      if (this.qrMatrix.length > 0) {
+        QrView({ matrix: this.qrMatrix, edge: 220 })
+      } else if (this.pairingError.length > 0) {
+        Text(this.pairingError)
+          .fontSize(13)
+          .fontColor($r('app.color.brand'))
+          .textAlign(TextAlign.Center)
+          .width('100%')
+      } else {
+        LoadingProgress()
+          .width(36)
+          .height(36)
+          .color($r('app.color.brand'))
+      }
+
+      if (this.pairingUrl.length > 0) {
+        Text(this.pairingUrl)
+          .fontSize(13)
+          .fontColor($r('app.color.text_primary'))
+          .copyOption(CopyOptions.LocalDevice)
+          .textAlign(TextAlign.Center)
+          .width('100%')
+      }
+
+      Text('手机与大屏需在同一局域网；提交后本链接立即失效，关闭此窗口会停止服务。')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .textAlign(TextAlign.Center)
+        .width('100%')
+
+      Row({ space: 12 }) {
+        Button('返回手动输入')
+          .type(ButtonType.Capsule)
+          .height(40)
+          .layoutWeight(1)
+          .backgroundColor($r('app.color.surface_card'))
+          .fontColor($r('app.color.text_primary'))
+          .onClick(() => {
+            this.sheetMode = 'iptv';
+            this.stopPairing();
+          })
+        Button('关闭')
+          .type(ButtonType.Capsule)
+          .height(40)
+          .layoutWeight(1)
+          .backgroundColor($r('app.color.brand'))
+          .fontColor(Color.White)
+          .onClick(() => this.closeSheet())
+      }
+      .width('100%')
+    }
+    .width('100%')
+    .padding(20)
+    .alignItems(HorizontalAlign.Center)
   }
 
   @Builder
@@ -684,6 +806,19 @@ export struct SettingsPage {
         .fontSize(12)
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
+
+      // 大屏下可用手机扫码填写 IPTV 播放列表地址
+      if (this.sheetMode === 'iptv' && this.breakpoint !== Breakpoint.SM) {
+        Button('手机扫码填写')
+          .type(ButtonType.Capsule)
+          .height(40)
+          .width('100%')
+          .backgroundColor($r('app.color.glass_chip'))
+          .fontColor($r('app.color.brand'))
+          .focusable(true)
+          .onClick(() => this.openIptvPairing())
+          .accessibilityText('手机扫码填写 IPTV 地址')
+      }
 
       Row({ space: 12 }) {
         Button('取消')

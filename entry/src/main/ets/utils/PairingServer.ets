@@ -26,6 +26,14 @@ export interface PairingSession {
   token: string;
 }
 
+/** 单条地址扫码填写（流媒体 / IPTV）时手机端表单的文案配置 */
+export interface PairingPage {
+  title: string;
+  hint: string;
+  label: string;
+  placeholder: string;
+}
+
 export type PairingSubmitHandler = (form: PairingForm) => void;
 
 class PendingRequest {
@@ -50,13 +58,17 @@ export class PairingServer {
   private token: string = '';
   private port: number = 0;
   private handler: PairingSubmitHandler;
+  private page: PairingPage | null = null;
   private onSubmitted: () => void = () => {
   };
 
-  constructor(handler: PairingSubmitHandler, onSubmitted?: () => void) {
+  constructor(handler: PairingSubmitHandler, onSubmitted?: () => void, page?: PairingPage) {
     this.handler = handler;
     if (onSubmitted !== undefined) {
       this.onSubmitted = onSubmitted;
+    }
+    if (page !== undefined) {
+      this.page = page;
     }
   }
 
@@ -163,7 +175,9 @@ export class PairingServer {
       return;
     }
     if (method === 'GET') {
-      this.respond(conn, 200, PairingServer.formHtml(target));
+      const html: string = this.page !== null ?
+        PairingServer.urlFormHtml(target, this.page) : PairingServer.formHtml(target);
+      this.respond(conn, 200, html);
       return;
     }
     if (method === 'POST') {
@@ -306,6 +320,29 @@ export class PairingServer {
       'margin:0;padding:32px 20px}h1{font-size:22px;margin:0 0 12px}p{color:#7A6A63;font-size:15px;line-height:1.6}' +
       '</style></head><body>' +
       `<h1>${title}</h1><p>${detail}</p></body></html>`;
+  }
+
+  /** 单地址表单：手机扫码后只填写一条 URL（流媒体 / IPTV） */
+  private static urlFormHtml(target: string, page: PairingPage): string {
+    const token: string = PairingServer.queryToken(target);
+    const action: string = `/submit?t=${token}`;
+    return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+      `<title>${page.title}</title>` +
+      '<style>' +
+      'body{font-family:-apple-system,"HarmonyOS Sans",sans-serif;background:#FFFBF8;color:#241B18;' +
+      'margin:0;padding:20px}header{padding:8px 0 16px}h1{font-size:20px;margin:0 0 4px}' +
+      'p.hint{color:#7A6A63;font-size:13px;margin:0}label{display:block;font-size:13px;color:#7A6A63;margin:16px 0 6px}' +
+      'input{width:100%;box-sizing:border-box;padding:12px;font-size:15px;border:1px solid #EFE1DA;' +
+      'border-radius:12px;background:#fff;color:#241B18}' +
+      'button{margin-top:24px;width:100%;padding:14px;font-size:16px;border:0;border-radius:999px;' +
+      'background:#E54835;color:#fff;font-weight:600}' +
+      '</style></head><body>' +
+      `<header><h1>${page.title}</h1><p class="hint">${page.hint}</p></header>` +
+      `<form method="post" action="${action}">` +
+      `<label>${page.label}</label>` +
+      `<input name="url" type="url" inputmode="url" autocomplete="off" placeholder="${page.placeholder}" required>` +
+      '<button type="submit">提交到大屏</button></form></body></html>';
   }
 
   private static formHtml(target: string): string {

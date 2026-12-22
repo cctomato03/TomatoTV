@@ -8,6 +8,10 @@ import { Symbols } from '../../components/Symbols';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { AmbientBackground } from '../../components/AmbientBackground';
 import { IptvParser } from '../../utils/IptvParser';
+import { PairingForm, PairingPage, PairingServer, PairingSession } from '../../utils/PairingServer';
+import { QrCode } from '../../utils/QrCode';
+import { QrView } from '../../components/QrView';
+import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
 
@@ -19,12 +23,17 @@ export struct MediaStreamPage {
   @State url: string = '';
   @State focused: boolean = false;
   @State history: StreamLink[] = [];
+  @State pairingVisible: boolean = false;
+  @State pairingUrl: string = '';
+  @State pairingError: string = '';
+  @State qrMatrix: boolean[][] = [];
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
 
   private container: AppContainer = AppContainer.get();
   private historyStore: StreamHistoryStore = new StreamHistoryStore();
   private inputController: TextInputController = new TextInputController();
+  private pairingServer: PairingServer | null = null;
 
   aboutToAppear(): void {
     WindowTheme.light();
@@ -37,6 +46,53 @@ export struct MediaStreamPage {
     setTimeout(() => {
       this.getUIContext().getFocusController().clearFocus();
     }, 80);
+  }
+
+  aboutToDisappear(): void {
+    this.stopPairing();
+  }
+
+  private openPairing(): void {
+    this.pairingError = '';
+    this.qrMatrix = [];
+    this.pairingUrl = '';
+    this.pairingVisible = true;
+    const page: PairingPage = {
+      title: 'TomatoTV 流媒体地址',
+      hint: '填写网络流媒体地址后提交，提交后本链接失效。',
+      label: '流媒体地址',
+      placeholder: 'https://example.com/live.m3u8'
+    };
+    const server: PairingServer = new PairingServer((form: PairingForm) => {
+      this.url = form.url.trim();
+    }, () => {
+      promptAction.showToast({ message: '已填入流媒体地址，请核对后打开链接' });
+      setTimeout(() => {
+        this.pairingVisible = false;
+        this.stopPairing();
+      }, 400);
+    }, page);
+    this.pairingServer = server;
+    server.start().then((session: PairingSession) => {
+      this.pairingUrl = session.url;
+      this.qrMatrix = QrCode.encode(session.url) ?? [];
+      if (this.qrMatrix.length === 0) {
+        this.pairingError = '地址过长，无法生成二维码，请手动输入下面的地址';
+      }
+    }).catch((err: Error) => {
+      Logger.error('MediaStreamPage', '启动局域网服务失败', err);
+      this.pairingError = '无法启动局域网服务，请检查网络后重试';
+    });
+  }
+
+  private stopPairing(): void {
+    const server: PairingServer | null = this.pairingServer;
+    this.pairingServer = null;
+    this.pairingUrl = '';
+    this.qrMatrix = [];
+    if (server !== null) {
+      server.stop();
+    }
   }
 
   private applyProtocol(protocol: string): void {
@@ -177,6 +233,19 @@ export struct MediaStreamPage {
                 .focusable(true)
                 .enabled(this.url.trim().length > 0)
                 .onClick(() => this.openUrl())
+
+              // 大屏上可用手机扫码填写地址，避免用遥控器/键盘输入长链接
+              if (this.breakpoint !== Breakpoint.SM) {
+                Button('手机扫码填写')
+                  .type(ButtonType.Capsule)
+                  .height(42)
+                  .width('100%')
+                  .backgroundColor($r('app.color.glass_chip'))
+                  .fontColor($r('app.color.brand'))
+                  .focusable(true)
+                  .onClick(() => this.openPairing())
+                  .accessibilityText('手机扫码填写流媒体地址')
+              }
             }
             .width('100%')
             .padding(16)
@@ -271,6 +340,72 @@ export struct MediaStreamPage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
+    .bindSheet(this.pairingVisible, this.pairingSheet(), {
+      height: 560,
+      preferType: this.breakpoint === Breakpoint.SM ? SheetType.BOTTOM : SheetType.CENTER,
+      dragBar: true,
+      showClose: false,
+      onDisappear: () => {
+        this.pairingVisible = false;
+        this.stopPairing();
+      }
+    })
+  }
+
+  @Builder
+  pairingSheet() {
+    Column({ space: 12 }) {
+      Text('手机扫码填写')
+        .fontSize(17)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
+
+      if (this.qrMatrix.length > 0) {
+        QrView({ matrix: this.qrMatrix, edge: 220 })
+      } else if (this.pairingError.length > 0) {
+        Text(this.pairingError)
+          .fontSize(13)
+          .fontColor($r('app.color.brand'))
+          .width('100%')
+          .textAlign(TextAlign.Center)
+      } else {
+        LoadingProgress()
+          .width(36)
+          .height(36)
+          .color($r('app.color.brand'))
+      }
+
+      if (this.pairingUrl.length > 0) {
+        Text(this.pairingUrl)
+          .fontSize(13)
+          .fontColor($r('app.color.text_primary'))
+          .copyOption(CopyOptions.LocalDevice)
+          .textAlign(TextAlign.Center)
+          .width('100%')
+      }
+
+      Text('手机与大屏需在同一局域网；提交后本链接立即失效，关闭此窗口会停止服务。')
+        .fontSize(12)
+        .fontColor($r('app.color.text_secondary'))
+        .textAlign(TextAlign.Center)
+        .width('100%')
+
+      Button('关闭')
+        .type(ButtonType.Capsule)
+        .height(40)
+        .width('100%')
+        .backgroundColor($r('app.color.surface_card'))
+        .fontColor($r('app.color.text_primary'))
+        .focusable(true)
+        .onClick(() => {
+          this.pairingVisible = false;
+          this.stopPairing();
+        })
+    }
+    .width('100%')
+    .padding(20)
+    .alignItems(HorizontalAlign.Center)
   }
 
 }
