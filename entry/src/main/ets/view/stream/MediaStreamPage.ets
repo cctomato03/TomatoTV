@@ -102,6 +102,14 @@ export struct MediaStreamPage {
     return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
   }
 
+  /** 内容区最大宽度：标题栏与表单使用同一限宽，宽屏下保持左右对齐 */
+  private contentMaxWidth(): number {
+    if (this.breakpoint === Breakpoint.SM) {
+      return 0;
+    }
+    return this.breakpoint === Breakpoint.TV ? 920 : 720;
+  }
+
   build() {
     Stack({ alignContent: Alignment.Top }) {
       AmbientBackground()
@@ -153,6 +161,8 @@ export struct MediaStreamPage {
                     .padding({ left: 10, right: 10, top: 5, bottom: 5 })
                     .backgroundColor($r('app.color.glass_chip'))
                     .borderRadius(12)
+                    .focusable(true)
+                    .focusOnTouch(false)
                     .onClick(() => this.applyProtocol(protocol))
                 }, (protocol: string) => protocol)
               }
@@ -224,6 +234,11 @@ export struct MediaStreamPage {
                   .padding({ left: 12, right: 8, top: 10, bottom: 10 })
                   .backgroundColor($r('app.color.surface_card'))
                   .borderRadius($r('app.float.radius_small'))
+                  .focusable(true)
+                  .focusOnTouch(false)
+                  .onClick(() => {
+                    this.url = item.url;
+                  })
                 }, (item: StreamLink, index: number) => `${item.url}_${index}`)
               }
               .width('100%')
@@ -241,7 +256,8 @@ export struct MediaStreamPage {
       }
       .width('100%')
       .layoutWeight(1)
-      .constraintSize({ maxWidth: this.breakpoint === Breakpoint.SM ? '100%' : 720 })
+      .constraintSize({ maxWidth: this.breakpoint === Breakpoint.SM ? '100%' :
+        (this.breakpoint === Breakpoint.TV ? 920 : 720) })
       .padding({ left: 16, right: 16 })
     }
     .width('100%')
@@ -250,7 +266,7 @@ export struct MediaStreamPage {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor(Color.Transparent)
 
-      GlassPageHeader({ title: '流媒体' })
+      GlassPageHeader({ title: '流媒体', maxContentWidth: this.contentMaxWidth() })
     }
     .width('100%')
     .height('100%')

@@ -11,6 +11,7 @@ import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
+import { Breakpoint } from '../../utils/Breakpoint';
 
 /** 文件信息 + 系统“打开方式”（规范 §6 其他类型路由） */
 @Component
@@ -19,6 +20,7 @@ export struct FileInfoPage {
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
+  @Prop breakpoint: Breakpoint = Breakpoint.SM;
   private container: AppContainer = AppContainer.get();
 
   aboutToAppear(): void {
@@ -54,6 +56,16 @@ export struct FileInfoPage {
 
   private headerHeightVp(): number {
     return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
+  private sideInset(): number {
+    if (this.breakpoint === Breakpoint.TV) {
+      return 220;
+    }
+    if (this.breakpoint === Breakpoint.LG) {
+      return 120;
+    }
+    return 16;
   }
 
   build() {
@@ -93,7 +105,7 @@ export struct FileInfoPage {
             })
         }
         .width('100%')
-        .padding(16)
+        .padding({ left: this.sideInset(), right: this.sideInset(), top: 16, bottom: 16 })
         .alignItems(HorizontalAlign.Start)
       }
       .width('100%')

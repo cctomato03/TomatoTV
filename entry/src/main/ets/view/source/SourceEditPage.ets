@@ -12,6 +12,7 @@ import { QrCode } from '../../utils/QrCode';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
+import { Breakpoint, Layout } from '../../utils/Breakpoint';
 
 interface FormErrors {
   name: string;
@@ -27,6 +28,7 @@ export struct SourceEditPage {
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: SourceEditParam = NavDefaults.sourceEdit();
+  @Prop breakpoint: Breakpoint = Breakpoint.SM;
 
   @State type: SourceType = SourceType.WEBDAV;
   @State name: string = '';
@@ -271,10 +273,17 @@ export struct SourceEditPage {
     return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
   }
 
+  /** 宽屏限制表单宽度并居中，避免输入框被拉得过长 */
+  private maxFormWidth(): number {
+    const width: number = Layout.formMaxWidth(this.breakpoint);
+    return width > 0 ? width : 10000;
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Top }) {
       Scroll() {
+        Row() {
         Column({ space: 16 }) {
           Column().height(this.headerHeightVp())
 
@@ -428,8 +437,13 @@ export struct SourceEditPage {
           }
         }
         .width('100%')
+        .constraintSize({ maxWidth: this.maxFormWidth() })
         .padding(16)
         .alignItems(HorizontalAlign.Start)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Top)
       }
       .width('100%')
       .height('100%')

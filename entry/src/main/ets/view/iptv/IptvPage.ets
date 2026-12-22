@@ -1,4 +1,4 @@
-import { promptAction, uiMaterial } from '@kit.ArkUI';
+import { promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { http } from '@kit.NetworkKit';
 import { AppContainer } from '../../app/AppContainer';
@@ -17,6 +17,7 @@ import { IptvParser } from '../../utils/IptvParser';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
+import { MaterialCompat } from '../../utils/MaterialCompat';
 
 const MAX_PLAYLIST_BYTES: number = 8 * 1024 * 1024;
 
@@ -28,6 +29,7 @@ interface IptvGroup {
 interface IptvCardItem {
   channel: IptvChannel;
   key: string;
+  autoFocus: boolean;
 }
 
 /** IPTV：添加 m3u/m3u8/txt 播放列表，卡片展示频道 */
@@ -42,6 +44,9 @@ export struct IptvPage {
   @State expandedGroups: string[] = [];
   /** 大屏左侧选中的分类 */
   @State selectedGroup: string = '';
+  /** 遥控/键盘焦点高亮：频道卡片与分类行 */
+  @State focusedKey: string = '';
+  @State focusedGroup: string = '';
   @State historyVisible: boolean = false;
   @State historyRecords: PlayHistoryRecord[] = [];
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
@@ -179,6 +184,14 @@ export struct IptvPage {
 
   private isWide(): boolean {
     return Layout.isWide(this.breakpoint);
+  }
+
+  private isTv(): boolean {
+    try {
+      return Layout.focusDriven(this.breakpoint, this.container.settings().forceTvLayout);
+    } catch (err) {
+      return Layout.focusDriven(this.breakpoint, false);
+    }
   }
 
   private selectedChannels(): IptvGroup | null {
@@ -409,9 +422,22 @@ export struct IptvPage {
     .alignItems(HorizontalAlign.Center)
     .backgroundColor($r('app.color.glass_card'))
     .borderRadius(18)
-    .border({ width: 1, color: $r('app.color.divider') })
+    .border({
+      width: this.focusedKey === $$.key ? 2 : 1,
+      color: this.focusedKey === $$.key ? $r('app.color.focus_stroke') : $r('app.color.divider')
+    })
     .shadow({ radius: 14, color: '#14000000', offsetX: 0, offsetY: 5 })
     .focusable(true)
+    .focusOnTouch(false)
+    .defaultFocus($$.autoFocus)
+    .onFocus(() => {
+      this.focusedKey = $$.key;
+    })
+    .onBlur(() => {
+      if (this.focusedKey === $$.key) {
+        this.focusedKey = '';
+      }
+    })
     .onClick(() => this.openChannel($$.channel))
   }
 
@@ -449,7 +475,11 @@ export struct IptvPage {
             if (this.isExpanded(group.name)) {
               Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
                 ForEach(group.channels, (channel: IptvChannel, index: number) => {
-                  this.channelCard({ channel: channel, key: `${group.name}_${channel.url}_${index}` })
+                  this.channelCard({
+                    channel: channel,
+                    key: `${group.name}_${channel.url}_${index}`,
+                    autoFocus: index === 0 && this.isTv()
+                  })
                 }, (channel: IptvChannel, index: number) => `${group.name}_${channel.url}_${index}`)
               }
               .width('100%')
@@ -499,8 +529,22 @@ export struct IptvPage {
               .padding({ left: 10, right: 10, top: 10, bottom: 10 })
               .borderRadius(10)
               .backgroundColor(this.selectedGroup === group.name ? $r('app.color.brand_soft') :
-                Color.Transparent)
+                (this.focusedGroup === group.name ? $r('app.color.surface_card') : Color.Transparent))
+              .border({
+                width: this.focusedGroup === group.name ? 2 : 0,
+                color: $r('app.color.focus_stroke')
+              })
               .focusable(true)
+              .focusOnTouch(false)
+              .defaultFocus(this.selectedGroup === group.name && this.isTv())
+              .onFocus(() => {
+                this.focusedGroup = group.name;
+              })
+              .onBlur(() => {
+                if (this.focusedGroup === group.name) {
+                  this.focusedGroup = '';
+                }
+              })
               .onClick(() => {
                 this.selectedGroup = group.name;
               })
@@ -515,8 +559,11 @@ export struct IptvPage {
       .width(this.breakpoint === Breakpoint.TV ? 260 : 220)
       .height('100%')
       .padding({ left: 8, right: 8, bottom: 8 })
-      .backgroundColor($r('app.color.surface_card'))
+      // 沉浸光感分类栏：半透明玻璃底 + 实时模糊，与侧边导航保持同一视觉语言
+      .backgroundColor($r('app.color.tabbar_glass'))
+      .backdropBlur(24)
       .borderRadius($r('app.float.radius_card'))
+      .border({ width: 1, color: $r('app.color.divider') })
 
       Column({ space: 8 }) {
         if (this.selectedChannels() !== null) {
@@ -536,7 +583,11 @@ export struct IptvPage {
             Flex({ wrap: FlexWrap.Wrap, justifyContent: FlexAlign.SpaceBetween }) {
               ForEach(this.selectedChannelList(),
                 (channel: IptvChannel, index: number) => {
-                  this.channelCard({ channel: channel, key: `${this.selectedGroup}_${channel.url}_${index}` })
+                  this.channelCard({
+                    channel: channel,
+                    key: `${this.selectedGroup}_${channel.url}_${index}`,
+                    autoFocus: index === 0 && this.isTv()
+                  })
                 }, (channel: IptvChannel, index: number) => `${this.selectedGroup}_${channel.url}_${index}`)
             }
             .width('100%')
@@ -562,7 +613,8 @@ export struct IptvPage {
     }
     .width('100%')
     .layoutWeight(1)
-    .padding({ left: 16, right: 16, bottom: 16 })
+    // 与标题栏留出 12vp 间距，避免分类栏/频道区紧贴标题栏
+    .padding({ left: 16, right: 16, top: this.headerHeightVp() + 12, bottom: 16 })
     .alignItems(VerticalAlign.Top)
   }
 
@@ -624,9 +676,10 @@ export struct IptvPage {
     .backgroundColor($r('app.color.surface'))
     .bindSheet(this.historyVisible, this.historySheet(), {
       height: 520,
+      preferType: this.isWide() ? SheetType.CENTER : SheetType.BOTTOM,
       dragBar: true,
       showClose: false,
-      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      systemMaterial: MaterialCompat.immersive(),
       onDisappear: () => {
         this.historyVisible = false;
       }

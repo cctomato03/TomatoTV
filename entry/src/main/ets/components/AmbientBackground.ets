@@ -11,15 +11,27 @@ export struct AmbientBackground {
           colors: [[$r('app.color.ambient_start'), 0], [$r('app.color.ambient_mid'), 0.38], [$r('app.color.ambient_end'), 0.72], [$r('app.color.ambient_end'), 1]]
         })
 
-      Circle({ width: 320, height: 320 })
-        .fill($r('app.color.ambient_glow_brand'))
-        .blur(90)
-        .position({ x: -100, y: -120 })
+      Column()
+        .width(560)
+        .height(560)
+        .radialGradient({
+          center: [280, 280],
+          radius: 280,
+          colors: [[$r('app.color.ambient_glow_brand'), 0], [$r('app.color.ambient_glow_brand'), 0.28],
+            [Color.Transparent, 1]]
+        })
+        .position({ x: -160, y: -220 })
 
-      Circle({ width: 280, height: 280 })
-        .fill($r('app.color.ambient_glow_egg'))
-        .blur(100)
-        .position({ x: '72%', y: '58%' })
+      Column()
+        .width(520)
+        .height(520)
+        .radialGradient({
+          center: [260, 260],
+          radius: 260,
+          colors: [[$r('app.color.ambient_glow_egg'), 0], [$r('app.color.ambient_glow_egg'), 0.3],
+            [Color.Transparent, 1]]
+        })
+        .position({ x: '68%', y: '52%' })
     }
     .width('100%')
     .height('100%')

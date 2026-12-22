@@ -1,5 +1,6 @@
 import { image } from '@kit.ImageKit';
 import { pasteboard } from '@kit.BasicServicesKit';
+import { KeyCode } from '@kit.InputKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { promptAction } from '@kit.ArkUI';
 import { AppContainer } from '../../app/AppContainer';
@@ -76,6 +77,8 @@ export struct ImageViewerPage {
 
   aboutToAppear(): void {
     WindowTheme.light();
+    // 大屏/智慧屏看图时隐藏侧边导航，画面独占内容区
+    SafeArea.enterPlayerImmersive();
     // 像素缓存由 ImageMemoryCache 统一按 LRU 管理，退出查看器不清空，
     // 这样再次打开同一张图/相邻图时不会重新解码和请求。
     ImageMemoryCache.get().setLimit(6);
@@ -83,6 +86,7 @@ export struct ImageViewerPage {
   }
 
   aboutToDisappear(): void {
+    SafeArea.exitPlayerImmersive();
     WindowTheme.light();
   }
 
@@ -516,6 +520,32 @@ export struct ImageViewerPage {
       .width('100%')
       .height('100%')
       .backgroundColor($r('app.color.surface'))
+      .onKeyEvent((event: KeyEvent) => {
+        if (event.type !== KeyType.Down) {
+          return;
+        }
+        const code: number = event.keyCode;
+        if (code === KeyCode.KEYCODE_DPAD_LEFT) {
+          if (this.index > 0) {
+            this.index = this.index - 1;
+          }
+          return;
+        }
+        if (code === KeyCode.KEYCODE_DPAD_RIGHT) {
+          if (this.index < this.paths.length - 1) {
+            this.index = this.index + 1;
+          }
+          return;
+        }
+        if (code === KeyCode.KEYCODE_DPAD_CENTER || code === KeyCode.KEYCODE_ENTER) {
+          if (this.zoomScale > 1.01) {
+            this.resetZoom();
+          } else {
+            this.zoomScale = 2.5;
+            this.baseScale = 2.5;
+          }
+        }
+      })
     }
     .hideTitleBar(true)
     .backgroundColor($r('app.color.surface'))

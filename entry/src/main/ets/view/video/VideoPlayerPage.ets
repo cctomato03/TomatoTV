@@ -17,10 +17,11 @@ import { Symbols } from '../../components/Symbols';
 import { KeyCode } from '@kit.InputKit';
 import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { BusinessError, deviceInfo } from '@kit.BasicServicesKit';
-import { uiMaterial, window } from '@kit.ArkUI';
+import { window } from '@kit.ArkUI';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
+import { MaterialCompat } from '../../utils/MaterialCompat';
 
 const HIDE_DELAY_MS: number = 4000;
 const SUBTITLE_NOTICE_MS: number = 4000;
@@ -1149,6 +1150,19 @@ export struct VideoPlayerPage {
     }
   }
 
+  /** 智慧屏/宽屏使用更大的遥控焦点按钮，便于远距离操作 */
+  private isTvLayout(): boolean {
+    return deviceInfo.deviceType === 'tv' || this.areaWidth >= 960;
+  }
+
+  private toolWidth(): number {
+    return this.isTvLayout() ? 104 : TOOL_WIDTH;
+  }
+
+  private toolHeight(): number {
+    return this.isTvLayout() ? 46 : TOOL_HEIGHT;
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -1334,12 +1348,23 @@ export struct VideoPlayerPage {
           this.scheduleHide();
           return;
         }
+        if (!this.controlsVisible && (code === KeyCode.KEYCODE_DPAD_UP ||
+          code === KeyCode.KEYCODE_DPAD_DOWN)) {
+          // 遥控器上下键先唤出工具栏，之后交给按钮走焦
+          this.setControlsVisible(true);
+          this.scheduleHide();
+          return;
+        }
         if (code === KeyCode.KEYCODE_DPAD_LEFT) {
           this.seekBy(-SEEK_STEP_MS);
+          this.setControlsVisible(true);
+          this.scheduleHide();
           return;
         }
         if (code === KeyCode.KEYCODE_DPAD_RIGHT) {
           this.seekBy(SEEK_STEP_MS);
+          this.setControlsVisible(true);
+          this.scheduleHide();
         }
       })
       .gesture(
@@ -1448,8 +1473,8 @@ export struct VideoPlayerPage {
         Button('快退')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1459,8 +1484,8 @@ export struct VideoPlayerPage {
         Button(this.videoState.playing ? '暂停' : '播放')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor($r('app.color.brand'))
@@ -1472,8 +1497,8 @@ export struct VideoPlayerPage {
         Button('快进')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1483,8 +1508,8 @@ export struct VideoPlayerPage {
         Button(this.speedLabel)
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1492,7 +1517,7 @@ export struct VideoPlayerPage {
           .bindPopup(this.activeMenu === 'speed', {
             builder: this.toolMenuPopup,
             placement: Placement.Top,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            systemMaterial: MaterialCompat.immersive({ materialColor: '#801B1715' }),
             enableArrow: false,
             autoCancel: true,
             radius: 14,
@@ -1508,8 +1533,8 @@ export struct VideoPlayerPage {
         Button('音轨')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1517,7 +1542,7 @@ export struct VideoPlayerPage {
           .bindPopup(this.activeMenu === 'audio', {
             builder: this.toolMenuPopup,
             placement: Placement.Top,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            systemMaterial: MaterialCompat.immersive({ materialColor: '#801B1715' }),
             enableArrow: false,
             autoCancel: true,
             radius: 14,
@@ -1533,8 +1558,8 @@ export struct VideoPlayerPage {
         Button('字幕')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1542,7 +1567,7 @@ export struct VideoPlayerPage {
           .bindPopup(this.activeMenu === 'subtitle', {
             builder: this.toolMenuPopup,
             placement: Placement.Top,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            systemMaterial: MaterialCompat.immersive({ materialColor: '#801B1715' }),
             enableArrow: false,
             autoCancel: true,
             radius: 14,
@@ -1558,8 +1583,8 @@ export struct VideoPlayerPage {
         Button('列表')
           .type(ButtonType.Normal)
           .borderRadius(8)
-          .width(TOOL_WIDTH)
-          .height(TOOL_HEIGHT)
+          .width(this.toolWidth())
+          .height(this.toolHeight())
           .fontSize(13)
           .fontColor(Color.White)
           .backgroundColor('#33FFFFFF')
@@ -1567,7 +1592,7 @@ export struct VideoPlayerPage {
           .bindPopup(this.activeMenu === 'video', {
             builder: this.toolMenuPopup,
             placement: Placement.Top,
-            systemMaterial: new uiMaterial.ImmersiveMaterial({ materialColor: '#801B1715' }),
+            systemMaterial: MaterialCompat.immersive({ materialColor: '#801B1715' }),
             enableArrow: false,
             autoCancel: true,
             radius: 14,
@@ -1585,6 +1610,7 @@ export struct VideoPlayerPage {
       .justifyContent(FlexAlign.SpaceEvenly)
     }
     .width('96%')
+    .constraintSize({ maxWidth: 1180 })
     .padding({ left: 16, right: 16, top: 10, bottom: 12 })
     // 液态玻璃：背景实时模糊 + 轻微增亮/饱和 + 半透明白色玻璃底
     .backgroundEffect({

@@ -1,8 +1,12 @@
+import { display } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { SortMode } from './FileEntry';
 
 export type ViewMode = 'list' | 'grid';
 
 export interface AppSettings {
+  /** 设置结构版本：用于把新默认值迁移到旧版本已保存的数据 */
+  settingsVersion: number;
   viewMode: ViewMode;
   sortMode: SortMode;
   forceTvLayout: boolean;
@@ -26,11 +30,37 @@ export interface AppSettings {
 }
 
 export class SettingsDefaults {
+  /** 当前设置结构版本 */
+  static readonly version: number = 2;
+
+  /** 平板 / 2in1 / 智慧屏等大屏设备：默认开启大屏焦点布局 */
+  static isLargeScreenDevice(): boolean {
+    // 优先按屏幕短边判定：手机（含折叠屏收起）短边 < 600vp，平板/智慧屏 >= 600vp。
+    // 不只看 deviceType，部分模拟器实例的 deviceType 可能与实际屏幕形态不一致。
+    try {
+      const screen: display.Display = display.getDefaultDisplaySync();
+      const scale: number = screen.densityPixels > 0 ? screen.densityPixels : 1;
+      const minSideVp: number = Math.min(screen.width / scale, screen.height / scale);
+      if (minSideVp > 0) {
+        return minSideVp >= 600;
+      }
+    } catch (err) {
+      // 读取屏幕信息失败时回退到设备类型
+    }
+    try {
+      const type: string = deviceInfo.deviceType;
+      return type === 'tablet' || type === '2in1' || type === 'tv';
+    } catch (err) {
+      return false;
+    }
+  }
+
   static create(): AppSettings {
     return {
+      settingsVersion: SettingsDefaults.version,
       viewMode: 'list',
       sortMode: 'nameAsc',
-      forceTvLayout: false,
+      forceTvLayout: SettingsDefaults.isLargeScreenDevice(),
       cacheLimitMb: 512,
       playMode: 'list',
       epgUrl: '',
@@ -49,7 +79,16 @@ export class SettingsValidation {
     const out: AppSettings = SettingsDefaults.create();
     out.viewMode = value.viewMode === 'grid' ? 'grid' : 'list';
     out.sortMode = SettingsValidation.validSort(value.sortMode);
-    out.forceTvLayout = value.forceTvLayout === true;
+    // 旧版本设置没有版本号：大屏设备迁移为默认开启大屏布局；
+    // 新版本已保存的值（含用户手动关闭）按原值尊重。
+    const rawVersion: number = Number(value.settingsVersion);
+    const storedVersion: number = Number.isFinite(rawVersion) ? rawVersion : 1;
+    if (storedVersion < 2) {
+      out.forceTvLayout = SettingsDefaults.isLargeScreenDevice() || value.forceTvLayout === true;
+    } else {
+      out.forceTvLayout = value.forceTvLayout === true;
+    }
+    out.settingsVersion = SettingsDefaults.version;
     const limit: number = Number(value.cacheLimitMb);
     out.cacheLimitMb = Number.isFinite(limit) && limit >= 64 ? Math.floor(limit) : 512;
     out.playMode = SettingsValidation.validPlayMode(value.playMode);

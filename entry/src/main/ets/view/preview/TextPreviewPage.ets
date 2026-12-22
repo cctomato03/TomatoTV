@@ -9,6 +9,7 @@ import { Symbols } from '../../components/Symbols';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
+import { Breakpoint, Layout } from '../../utils/Breakpoint';
 
 const MAX_RENDER_LINES: number = 4000;
 
@@ -21,6 +22,7 @@ export struct TextPreviewPage {
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
+  @Prop breakpoint: Breakpoint = Breakpoint.SM;
 
   @State lines: string[] = [];
   @State loading: boolean = true;
@@ -62,6 +64,14 @@ export struct TextPreviewPage {
 
   private headerHeightVp(): number {
     return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
+  }
+
+  private readingInset(): number {
+    return Layout.readingInset(this.breakpoint);
+  }
+
+  private lineFontSize(): number {
+    return this.breakpoint === Breakpoint.TV ? 15 : 13;
   }
 
   build() {
@@ -106,7 +116,7 @@ export struct TextPreviewPage {
             ForEach(this.lines, (line: string, index: number) => {
               ListItem() {
                 Text(line.length > 0 ? line : ' ')
-                  .fontSize(13)
+                  .fontSize(this.lineFontSize())
                   .fontFamily('HarmonyOS Sans Mono')
                   .fontColor($r('app.color.text_primary'))
                   .textAlign(TextAlign.Start)
@@ -118,6 +128,7 @@ export struct TextPreviewPage {
           }
           .layoutWeight(1)
           .width('100%')
+          .padding({ left: this.readingInset(), right: this.readingInset() })
           .cachedCount(20)
           .scrollBar(BarState.Auto)
         }

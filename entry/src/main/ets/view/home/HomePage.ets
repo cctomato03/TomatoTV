@@ -1,4 +1,4 @@
-import { promptAction, uiMaterial } from '@kit.ArkUI';
+import { promptAction } from '@kit.ArkUI';
 import { abilityAccessCtrl, common } from '@kit.AbilityKit';
 import { motion } from '@kit.MultimodalAwarenessKit';
 import { AppContainer } from '../../app/AppContainer';
@@ -15,6 +15,7 @@ import { AmbientBackground } from '../../components/AmbientBackground';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
+import { MaterialCompat } from '../../utils/MaterialCompat';
 
 /** 首页（规范 §7.2）：标题 + 来源卡片 + 固定“添加存储”主按钮 */
 @Component
@@ -252,50 +253,151 @@ export struct HomePage {
     return this.getUIContext().px2vp(this.safeTopPx) + GlassPageHeader.contentHeight();
   }
 
+  private isWide(): boolean {
+    return Layout.isWide(this.breakpoint);
+  }
+
+  /** 大屏来源卡片列模板：卡片较宽，列数少于文件网格 */
+  private cardTemplate(): string {
+    const columns: number = Layout.cardColumns(this.breakpoint);
+    let template: string = '';
+    for (let i = 0; i < columns; i++) {
+      template += i === 0 ? '1fr' : ' 1fr';
+    }
+    return template;
+  }
+
+  @Builder
+  narrowSourceList() {
+    List({ space: 12 }) {
+      ListItem() {
+        Column().height(this.headerHeightVp())
+      }
+      if (this.continueRecord !== null) {
+        ListItem() {
+          this.continueCard()
+        }
+        .padding({ left: 16, right: 16 })
+      }
+      ForEach(this.sources, (item: FileSource, index: number) => {
+        ListItem() {
+          SourceCard({
+            source: item,
+            tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
+            autoFocus: index === 0 && Layout.focusDriven(this.breakpoint, this.tvMode),
+            onOpen: (source: FileSource) => this.openSource(source),
+            onEdit: (source: FileSource) => this.editSource(source),
+            onDelete: (source: FileSource) => this.confirmDelete(source)
+          })
+        }
+        .padding({ left: 16, right: 16 })
+        .swipeAction({ end: this.swipeActions(item), edgeEffect: SwipeEdgeEffect.Spring })
+      }, (item: FileSource) => item.id)
+      ListItem() {
+        Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 16)
+      }
+    }
+    .width('100%')
+    .layoutWeight(1)
+    .scrollBar(BarState.Auto)
+    .cachedCount(6)
+  }
+
+  /** 大屏使用重复布局：卡片按断点分 2/3 列，充分利用横向空间 */
+  @Builder
+  wideSourceGrid() {
+    Column({ space: 12 }) {
+      if (this.continueRecord !== null) {
+        this.continueCard()
+      }
+      Grid() {
+        ForEach(this.sources, (item: FileSource, index: number) => {
+          GridItem() {
+            SourceCard({
+              source: item,
+              tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
+              autoFocus: index === 0 && Layout.focusDriven(this.breakpoint, this.tvMode),
+              onOpen: (source: FileSource) => this.openSource(source),
+              onEdit: (source: FileSource) => this.editSource(source),
+              onDelete: (source: FileSource) => this.confirmDelete(source)
+            })
+          }
+        }, (item: FileSource) => item.id)
+      }
+      .columnsTemplate(this.cardTemplate())
+      .columnsGap(12)
+      .rowsGap(12)
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+      .cachedCount(8)
+    }
+    .width('100%')
+    .layoutWeight(1)
+    // 顶部额外留 12vp，避免第一行卡片紧贴标题栏下边缘；底部留出悬浮按钮高度
+    .padding({ left: 16, right: 16, top: this.headerHeightVp() + 12,
+      bottom: this.getUIContext().px2vp(this.contentBottomPx) + 88 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 无来源时的空状态：图标 + 引导文案 + 主按钮 */
+  @Builder
+  emptyState() {
+    Column() {
+      Column().height(this.headerHeightVp())
+      Column({ space: 12 }) {
+        Column() {
+          SymbolGlyph(Symbols.storage())
+            .fontSize(46)
+            .fontColor([$r('app.color.brand')])
+        }
+        .width(96)
+        .height(96)
+        .borderRadius(32)
+        .linearGradient({ angle: 135, colors: [[$r('app.color.brand_soft'), 0], [$r('app.color.surface_card'), 1]] })
+        .justifyContent(FlexAlign.Center)
+
+        Text('还没有存储')
+          .fontSize(18)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('app.color.text_primary'))
+        Text('添加一个本地或网络存储，开始浏览你的媒体文件')
+          .fontSize(13)
+          .fontColor($r('app.color.text_secondary'))
+          .textAlign(TextAlign.Center)
+
+        Button('添加存储')
+          .type(ButtonType.Capsule)
+          .height(42)
+          .padding({ left: 28, right: 28 })
+          .fontSize(15)
+          .fontColor(Color.White)
+          .backgroundColor($r('app.color.brand'))
+          .margin({ top: 8 })
+          .focusable(true)
+          .onClick(() => this.addSource())
+          .accessibilityText('添加存储')
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .justifyContent(FlexAlign.Center)
+      .padding({ left: this.isWide() ? 0 : 32, right: this.isWide() ? 0 : 32 })
+      .constraintSize({ maxWidth: 520 })
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       AmbientBackground()
 
       Column() {
         if (this.sources.length === 0) {
-          Column() {
-            Column().height(this.headerHeightVp())
-            Blank()
-          }
-          .width('100%')
-          .layoutWeight(1)
+          this.emptyState()
+        } else if (this.isWide()) {
+          this.wideSourceGrid()
         } else {
-          List({ space: 12 }) {
-            ListItem() {
-              Column().height(this.headerHeightVp())
-            }
-            if (this.continueRecord !== null) {
-              ListItem() {
-                this.continueCard()
-              }
-              .padding({ left: 16, right: 16 })
-            }
-            ForEach(this.sources, (item: FileSource) => {
-              ListItem() {
-                SourceCard({
-                  source: item,
-                  tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
-                  onOpen: (source: FileSource) => this.openSource(source),
-                  onEdit: (source: FileSource) => this.editSource(source),
-                  onDelete: (source: FileSource) => this.confirmDelete(source)
-                })
-              }
-              .padding({ left: 16, right: 16 })
-              .swipeAction({ end: this.swipeActions(item), edgeEffect: SwipeEdgeEffect.Spring })
-            }, (item: FileSource) => item.id)
-            ListItem() {
-              Column().height(this.getUIContext().px2vp(this.contentBottomPx) + 16)
-            }
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .scrollBar(BarState.Auto)
-          .cachedCount(6)
+          this.narrowSourceList()
         }
       }
       .width('100%')
@@ -303,51 +405,57 @@ export struct HomePage {
       .backgroundColor(Color.Transparent)
 
       GlassPageHeader({ title: '存储库' }) {
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(Symbols.history())
-            .fontSize(20)
-            .fontColor([$r('app.color.text_primary')])
+        Row({ space: 8 }) {
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.history())
+              .fontSize(20)
+              .fontColor([$r('app.color.text_primary')])
+          }
+          .width(40)
+          .height(40)
+          .backgroundColor($r('app.color.surface_card'))
+          .focusable(true)
+          .onClick(() => this.openHistory())
+          .accessibilityText('存储库播放记录')
         }
-        .width(40)
-        .height(40)
-        .backgroundColor($r('app.color.surface_card'))
-        .focusable(true)
-        .onClick(() => this.openHistory())
-        .accessibilityText('存储库播放记录')
       }
 
-      Row() {
-        if (!this.fabLeft) {
-          Blank()
+      // 与手机一致的悬浮添加按钮：大屏同样浮在列表上，避免标题栏与列表重复出现添加入口
+      if (this.sources.length > 0) {
+        Row() {
+          if (!this.fabLeft) {
+            Blank()
+          }
+          Button({ type: ButtonType.Circle }) {
+            SymbolGlyph(Symbols.plus())
+              .fontSize(28)
+              .fontColor([Color.White])
+          }
+          .width(56)
+          .height(56)
+          .backgroundColor($r('app.color.brand'))
+          .shadow({ radius: 16, color: '#40000000', offsetX: 0, offsetY: 4 })
+          .focusable(true)
+          .onClick(() => this.addSource())
+          .accessibilityText('添加存储，会跟随握持手自动切换到左右两侧')
+          if (this.fabLeft) {
+            Blank()
+          }
         }
-        Button({ type: ButtonType.Circle }) {
-          SymbolGlyph(Symbols.plus())
-            .fontSize(28)
-            .fontColor([Color.White])
-        }
-        .width(56)
-        .height(56)
-        .backgroundColor($r('app.color.brand'))
-        .shadow({ radius: 16, color: '#40000000', offsetX: 0, offsetY: 4 })
-        .focusable(true)
-        .onClick(() => this.addSource())
-        .accessibilityText('添加存储，会跟随握持手自动切换到左右两侧')
-        if (this.fabLeft) {
-          Blank()
-        }
+        .width('100%')
+        .padding({ left: 16, right: 16, bottom: this.getUIContext().px2vp(this.contentBottomPx) + 16 })
+        .hitTestBehavior(HitTestMode.Transparent)
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, bottom: this.getUIContext().px2vp(this.contentBottomPx) + 16 })
-      .hitTestBehavior(HitTestMode.Transparent)
     }
     .width('100%')
     .height('100%')
     .backgroundColor($r('app.color.surface'))
     .bindSheet(this.historyVisible, this.historySheet(), {
       height: 520,
+      preferType: this.isWide() ? SheetType.CENTER : SheetType.BOTTOM,
       dragBar: true,
       showClose: false,
-      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      systemMaterial: MaterialCompat.immersive(),
       onDisappear: () => {
         this.historyVisible = false;
       }

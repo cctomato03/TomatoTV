@@ -13,6 +13,7 @@ import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { GlassPageHeader } from '../../components/GlassPageHeader';
 import { SafeArea } from '../../utils/SafeArea';
+import { Breakpoint } from '../../utils/Breakpoint';
 
 /** 单文件预览上限：超过后只提示用其他应用打开，避免大文件占用内存 */
 const MAX_DOC_BYTES: number = 64 * 1024 * 1024;
@@ -36,6 +37,7 @@ export struct DocPreviewPage {
   @StorageLink(SafeArea.KEY_CONTENT_BOTTOM) contentBottomPx: number = 0;
   stack: NavPathStack = new NavPathStack();
   param: DocParam = NavDefaults.doc();
+  @Prop breakpoint: Breakpoint = Breakpoint.SM;
 
   @State stage: DocStage = DocStage.READING;
   @State failure: string = '';

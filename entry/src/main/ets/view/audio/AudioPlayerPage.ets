@@ -1,7 +1,7 @@
 import { common, wantAgent, WantAgent } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
-import { uiMaterial } from '@kit.ArkUI';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
 import { AppContainer } from '../../app/AppContainer';
 import { FileEntry } from '../../model/FileEntry';
@@ -17,6 +17,7 @@ import { Symbols } from '../../components/Symbols';
 import { Logger } from '../../utils/Logger';
 import { WindowTheme } from '../../utils/WindowTheme';
 import { SafeArea } from '../../utils/SafeArea';
+import { MaterialCompat } from '../../utils/MaterialCompat';
 
 /** 音频播放页（规范 §7.11）：当前目录播放列表、封面、歌词、后台播放 */
 @Component
@@ -464,6 +465,19 @@ export struct AudioPlayerPage {
     }
   }
 
+  /** 智慧屏上放大封面与标题，避免远距离观看时过小 */
+  private isTvLayout(): boolean {
+    try {
+      return deviceInfo.deviceType === 'tv';
+    } catch (err) {
+      return false;
+    }
+  }
+
+  private coverSize(): number {
+    return this.isTvLayout() ? 280 : 200;
+  }
+
   build() {
     NavDestination() {
       Stack({ alignContent: Alignment.Bottom }) {
@@ -515,8 +529,8 @@ export struct AudioPlayerPage {
           Column({ space: 12 }) {
             if (this.audioState.albumArt !== null) {
               Image(this.audioState.albumArt)
-                .width(200)
-                .height(200)
+                .width(this.coverSize())
+                .height(this.coverSize())
                 .borderRadius($r('app.float.radius_sheet'))
                 .objectFit(ImageFit.Cover)
             } else {
@@ -525,8 +539,8 @@ export struct AudioPlayerPage {
                   .fontSize(64)
                   .fontColor([$r('app.color.brand')])
               }
-              .width(200)
-              .height(200)
+              .width(this.coverSize())
+              .height(this.coverSize())
               .borderRadius($r('app.float.radius_sheet'))
               .backgroundColor($r('app.color.brand_soft'))
               .justifyContent(FlexAlign.Center)
@@ -630,7 +644,7 @@ export struct AudioPlayerPage {
                 .fontColor($r('app.color.text_primary'))
                 .fontSize(13)
                 .bindMenu(this.speedMenu(), {
-                  systemMaterial: new uiMaterial.ImmersiveMaterial()
+                  systemMaterial: MaterialCompat.immersive()
                 })
               Button('列表')
                 .height(34)
@@ -710,7 +724,7 @@ export struct AudioPlayerPage {
       height: 600,
       dragBar: true,
       showClose: false,
-      systemMaterial: new uiMaterial.ImmersiveMaterial(),
+      systemMaterial: MaterialCompat.immersive(),
       onDisappear: () => {
         this.openSheet('none');
       }

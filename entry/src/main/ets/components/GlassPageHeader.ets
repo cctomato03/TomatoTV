@@ -8,9 +8,11 @@ function GlassHeaderEmpty() {
 /** 根页面沉浸光感标题栏：覆盖状态栏 + 标题区，内容可从下方滚动穿过 */
 @Component
 export struct GlassPageHeader {
-  title: string = '';
-  titleSize: number = 26;
-  showBack: boolean = false;
+  @Prop title: string = '';
+  @Prop titleSize: number = 26;
+  @Prop showBack: boolean = false;
+  /** >0 时标题与右侧操作按钮跟随内容区最大宽度居中，宽屏下与表单对齐 */
+  @Prop maxContentWidth: number = 0;
   onBack: () => void = () => {
   };
   @StorageLink(SafeArea.KEY_TOP) safeTopPx: number = 0;
@@ -47,9 +49,11 @@ export struct GlassPageHeader {
       .width('100%')
       .height(GlassPageHeader.contentHeight())
       .padding({ left: 16, right: 16 })
+      .constraintSize({ maxWidth: this.maxContentWidth > 0 ? this.maxContentWidth : '100%' })
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
+    .alignItems(HorizontalAlign.Center)
     .padding({ top: this.getUIContext().px2vp(this.safeTopPx) })
     .backgroundColor($r('app.color.glass_header'))
     .backdropBlur(28)

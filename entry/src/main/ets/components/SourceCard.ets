@@ -6,6 +6,7 @@ import { Symbols } from './Symbols';
 export struct SourceCard {
   source: FileSource = SourceFactory.blank(SourceType.LOCAL);
   tvMode: boolean = false;
+  autoFocus: boolean = false;
   onOpen: (source: FileSource) => void = () => {
   };
   onEdit: (source: FileSource) => void = () => {
@@ -62,6 +63,22 @@ export struct SourceCard {
           .fontColor($r('app.color.text_tertiary'))
       }
 
+      if (this.tvMode) {
+        // 遥控器没有长按：提供一个可见、可聚焦的更多操作入口
+        Button({ type: ButtonType.Circle }) {
+          SymbolGlyph(Symbols.more())
+            .fontSize(18)
+            .fontColor([$r('app.color.text_secondary')])
+        }
+        .width(40)
+        .height(40)
+        .backgroundColor($r('app.color.surface_card'))
+        .focusable(true)
+        .focusOnTouch(false)
+        .bindMenu(this.menuBuilder())
+        .accessibilityText('更多操作')
+      }
+
       SymbolGlyph(Symbols.forward())
         .fontSize(18)
         .fontColor([$r('app.color.text_tertiary')])
@@ -79,6 +96,7 @@ export struct SourceCard {
     .animation({ duration: 200, curve: Curve.EaseOut })
     .focusable(true)
     .focusOnTouch(false)
+    .defaultFocus(this.autoFocus)
     .onFocus(() => {
       this.focused = true;
     })

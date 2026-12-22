@@ -549,28 +549,33 @@ export struct BrowsePage {
     return this.snapshots.length > 0;
   }
 
+  /** 大屏列表改为多列，避免单列行被拉得过长 */
+  private listLanes(): number {
+    return Layout.listLanes(this.breakpoint);
+  }
+
   @Builder
   listView() {
     Refresh({ refreshing: $$this.refreshing }) {
       List({ space: 2, scroller: this.scroller }) {
-        ListItem() {
-          Column().height(this.headerHeightVp())
-        }
         ForEach(this.entries, (item: FileEntry, index: number) => {
           ListItem() {
             FileRow({
               entry: item,
               source: this.sourceRef,
               tvMode: Layout.focusDriven(this.breakpoint, this.tvMode),
-              autoFocus: index === 0
+              autoFocus: index === 0 && Layout.focusDriven(this.breakpoint, this.tvMode)
             })
           }
           .onClick(() => this.openEntry(item))
         }, (item: FileEntry) => `${item.path}_${item.size}_${item.lastModified}`)
       }
+      .lanes(this.listLanes(), 12)
       .width('100%')
       .height('100%')
-      .padding({ bottom: this.getUIContext().px2vp(this.contentBottomPx) + 8 })
+      // 顶部留 12vp 间距，避免列表紧贴标题栏
+      .padding({ top: this.headerHeightVp() + 12,
+        bottom: this.getUIContext().px2vp(this.contentBottomPx) + 8 })
       .cachedCount(12)
       .scrollBar(BarState.Auto)
       .onScrollIndex((start: number) => {
@@ -601,7 +606,8 @@ export struct BrowsePage {
     .columnsTemplate(this.gridTemplate())
     .columnsGap(12)
     .rowsGap(12)
-    .padding({ left: 12, right: 12, top: this.headerHeightVp(),
+    // 顶部留 12vp 间距，避免网格紧贴标题栏
+    .padding({ left: 12, right: 12, top: this.headerHeightVp() + 12,
       bottom: this.getUIContext().px2vp(this.contentBottomPx) + 8 })
     .layoutWeight(1)
     .scrollBar(BarState.Auto)
