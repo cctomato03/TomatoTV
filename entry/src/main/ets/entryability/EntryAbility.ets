@@ -13,13 +13,13 @@ export default class EntryAbility extends UIAbility {
     this.context.getApplicationContext().setColorMode(ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET);
     AppContainer.get().attach(this.context);
     Logger.install();
-    hilog.info(DOMAIN, 'TomatoTV', 'EntryAbility onCreate');
+    hilog.info(DOMAIN, 'FanQieTV', 'EntryAbility onCreate');
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
     windowStage.loadContent('pages/Index', (err) => {
       if (err.code) {
-        hilog.error(DOMAIN, 'TomatoTV', 'loadContent failed: %{public}s', JSON.stringify(err));
+        hilog.error(DOMAIN, 'FanQieTV', 'loadContent failed: %{public}s', JSON.stringify(err));
         return;
       }
       const win: window.Window = windowStage.getMainWindowSync();

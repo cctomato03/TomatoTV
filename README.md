@@ -1,12 +1,12 @@
-# TomatoTV
+# 番茄TV
 
 <p align="center">
-  <img src="design/logo/logo_256.png" width="160" alt="TomatoTV LOGO">
+  <img src="design/logo/logo_256.png" width="160" alt="番茄TV LOGO">
 </p>
 
 HarmonyOS NEXT 原生的本地与网络文件管理器，附带通用媒体播放能力。
 
-- 应用名：**TomatoTV**
+- 应用名：**番茄TV**
 - Bundle Name：`com.cctomato.tv`
 - 系统：HarmonyOS NEXT（Stage 模型，ArkTS / ArkUI）
 - 设备：手机、平板、PC / 2in1、智慧屏
@@ -44,7 +44,7 @@ HarmonyOS NEXT 原生的本地与网络文件管理器，附带通用媒体播�
 ## 目录结构
 
 ```text
-TomatoTV/
+FanQieTV/
 ├── AppScope/                     应用级配置与图标
 ├── entry/                        主 HAP 模块
 │   └── src/main/
@@ -75,19 +75,23 @@ TomatoTV/
 
 ## LOGO 与上架素材
 
-品牌标识是"屏幕里装着一颗番茄的卡通小电视"，矢量源与全部尺寸已生成在 `design/logo/`：
+品牌标识是一颗「Q 版西红柿 + 两根金色天线」（无拟人元素），矢量源与全部尺寸已生成在 `design/`：
 
 | 素材 | 文件 |
 |---|---|
 | 应用图标（AppGallery 主文件 1024×1024，不透明无圆角） | `design/logo/logo_1024.png` |
-| 图标各尺寸 48 / 72 / 96 / 144 / 192 / 216 / 256 / 512 | `design/logo/logo_*.png` |
+| 图标各尺寸 32 / 36 / 48 / 60 / 64 / 72 / 96 / 120 / 144 / 167 / 192 / 216 / 256 / 384 / 512 / 1024 等 24 档 | `design/logo/logo_*.png` |
+| 圆形图标 | `design/logo/logo_*_round.png` |
 | 鸿蒙分层图标（前景 + 背景） | `design/logo/layered/`（已接入 `$media:layered_image`） |
-| 智慧屏横版 banner 1280×720 / 640×360 / 320×180 | `design/logo/banner_tv_*.png` |
-| 启动图 / 展示图 | `design/logo/splash_*.png` |
+| 智慧屏 / 商店 banner 320×180 / 640×360 / 1280×720 / 1920×1080 | `design/logo/banner_tv_*.png` |
+| 启动图 / 宣传图 | `design/logo/splash_*.png`、`design/store/promo_1024x500.png` |
+| 应用市场上传目录 | `design/store/` |
 | 矢量源 | `design/logo/logo.svg` |
 
-重新生成：`python scripts/design/gen_logo.py --verify`。
-上架素材完整清单（含必须真机截取的截图规格、隐私政策要点）见
+重新生成：`node scripts/design/gen_logo.mjs --verify`，再执行
+`powershell -ExecutionPolicy Bypass -File scripts/design/brand_banners.ps1` 叠字标。
+上架资料见 [`docs/STORE-LISTING.md`](./docs/STORE-LISTING.md)、
+[`docs/PRIVACY-POLICY.md`](./docs/PRIVACY-POLICY.md) 与
 [`docs/LOGO-AND-STORE-ASSETS.md`](./docs/LOGO-AND-STORE-ASSETS.md)。
 
 ## 单元测试

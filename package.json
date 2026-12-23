@@ -2,7 +2,7 @@
   "name": "tomato-tv",
   "version": "1.9.0",
   "private": true,
-  "description": "TomatoTV - HarmonyOS NEXT file manager and media player (repo toolchain)",
+  "description": "番茄TV - HarmonyOS NEXT file manager and media player (repo toolchain)",
   "license": "Apache-2.0",
   "scripts": {
     "test": "node scripts/test/run-unit.mjs",

@@ -1,0 +1,76 @@
+{
+  "app": "番茄TV",
+  "design": "Q 版西红柿 + 两根金色天线（无拟人元素）",
+  "base": 1024,
+  "generatedAt": "2026-12-22T14:26:35.379Z",
+  "icons": [
+    "design/logo/logo_1024.png",
+    "design/logo/logo_512.png",
+    "design/logo/logo_384.png",
+    "design/logo/logo_256.png",
+    "design/logo/logo_216.png",
+    "design/logo/logo_192.png",
+    "design/logo/logo_180.png",
+    "design/logo/logo_167.png",
+    "design/logo/logo_152.png",
+    "design/logo/logo_144.png",
+    "design/logo/logo_128.png",
+    "design/logo/logo_120.png",
+    "design/logo/logo_108.png",
+    "design/logo/logo_96.png",
+    "design/logo/logo_88.png",
+    "design/logo/logo_80.png",
+    "design/logo/logo_72.png",
+    "design/logo/logo_66.png",
+    "design/logo/logo_64.png",
+    "design/logo/logo_60.png",
+    "design/logo/logo_58.png",
+    "design/logo/logo_48.png",
+    "design/logo/logo_36.png",
+    "design/logo/logo_32.png"
+  ],
+  "roundIcons": [
+    "design/logo/logo_1024_round.png",
+    "design/logo/logo_512_round.png",
+    "design/logo/logo_216_round.png",
+    "design/logo/logo_192_round.png",
+    "design/logo/logo_144_round.png",
+    "design/logo/logo_96_round.png",
+    "design/logo/logo_72_round.png",
+    "design/logo/logo_48_round.png"
+  ],
+  "layered": [
+    "design/logo/layered/foreground_1024.png",
+    "design/logo/layered/foreground_512.png",
+    "design/logo/layered/foreground_216.png",
+    "design/logo/layered/background_1024.png",
+    "design/logo/layered/background_512.png",
+    "design/logo/layered/background_216.png"
+  ],
+  "splash": [
+    "design/logo/splash_1024.png",
+    "design/logo/splash_216.png",
+    "design/logo/splash_1080x1920.png",
+    "design/logo/splash_1920x1080.png"
+  ],
+  "tvBanners": [
+    "design/logo/banner_tv_1920x1080.png",
+    "design/logo/banner_tv_1280x720.png",
+    "design/logo/banner_tv_640x360.png",
+    "design/logo/banner_tv_320x180.png"
+  ],
+  "store": [
+    "design/store/banner_tv_1280x720.png",
+    "design/store/banner_tv_1920x1080.png",
+    "design/store/banner_tv_320x180.png",
+    "design/store/banner_tv_640x360.png",
+    "design/store/icon_1024.png",
+    "design/store/icon_192.png",
+    "design/store/icon_216.png",
+    "design/store/icon_512.png",
+    "design/store/icon_512_round.png",
+    "design/store/promo_1024x500.png",
+    "design/store/splash_1080x1920.png",
+    "design/store/splash_1920x1080.png"
+  ]
+}

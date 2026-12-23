@@ -1,0 +1,47 @@
+{
+  "brand": "番茄TV",
+  "width": 1024,
+  "height": 500,
+  "items": [
+    {
+      "file": "promo_01_player_1024x500.png",
+      "layout": "phone",
+      "kicker": "全能影音播放器",
+      "title": "一台设备\n看遍所有片源",
+      "bullets": ["本地 · SMB · WebDAV · FTP 统一入口", "4K 原盘与常见封装格式流畅播放", "断点续播，播放进度自动记忆"],
+      "screenshot": "design/screenshots/phone_home2.png"
+    },
+    {
+      "file": "promo_02_storage_1024x500.png",
+      "layout": "phone",
+      "kicker": "多协议存储库",
+      "title": "家里的硬盘\n装进手机里",
+      "bullets": ["一次配置，永久复用", "连接一键测试，失败原因清晰提示", "自动扫描媒体库，海报与时长即时呈现"],
+      "screenshot": "design/screenshots/phone_browse2.png"
+    },
+    {
+      "file": "promo_03_iptv_1024x500.png",
+      "layout": "phone",
+      "kicker": "IPTV 直播",
+      "title": "M3U 导入\n频道即刻开播",
+      "bullets": ["支持 m3u / m3u8 频道列表", "新闻 · 影视 · 体育 自动分组", "台标识别，频道列表一目了然"],
+      "screenshot": "design/screenshots/phone_iptv6.png"
+    },
+    {
+      "file": "promo_04_stream_1024x500.png",
+      "layout": "phone",
+      "kicker": "局域网流媒体",
+      "title": "手机秒变\n随身媒体服务器",
+      "bullets": ["同一 Wi-Fi 即扫即连", "视频、音频原样直出", "另一台设备打开浏览器就能播"],
+      "screenshot": "design/screenshots/phone_stream3.png"
+    },
+    {
+      "file": "promo_05_tv_1024x500.png",
+      "layout": "wide",
+      "kicker": "全场景大屏",
+      "title": "手机、平板、电脑、智慧屏\n一套体验全打通",
+      "bullets": ["大屏遥控操作，方向键即可完成浏览", "布局随屏幕自适应，不只放大手机界面", "同一个存储源，换设备接着看"],
+      "screenshot": "design/screenshots/tv_current.png"
+    }
+  ]
+}

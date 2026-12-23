@@ -1,7 +1,7 @@
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const DOMAIN: number = 0x0001;
-const APP_TAG: string = 'TomatoTV';
+const APP_TAG: string = 'FanQieTV';
 
 /**
  * 统一日志出口。所有输出都会经过脱敏处理：

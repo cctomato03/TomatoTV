@@ -74,7 +74,9 @@ export struct VideoPlayerPage {
   /** 底部手势条避让高度（vp），避免工具栏按钮贴住系统横条 */
   @State bottomInsetVp: number = 0;
 
-  private mpvEngine: MpvVideoEngine = new MpvVideoEngine();
+  private mpvEngine: MpvVideoEngine | null = null;
+  /** 当前设备缺少 mpv 原生库（x86_64 模拟器）时置 true，页面降级为不可播提示 */
+  @State engineUnavailable: boolean = false;
   private playable: PlayableMedia | null = null;
 
   private mpvDirectUrl: string = '';
@@ -196,12 +198,18 @@ export struct VideoPlayerPage {
       this.historyStore.init(historyContext);
     }
     SafeArea.enterPlayerImmersive();
-    this.mpvEngine.onChange((state: VideoState) => {
-      this.applyState(state);
-    });
-    this.mpvEngine.bindEnd(() => {
-      this.handleVideoCompleted();
-    });
+    if (MpvVideoEngine.isSupported()) {
+      const engine: MpvVideoEngine = new MpvVideoEngine();
+      this.mpvEngine = engine;
+      engine.onChange((state: VideoState) => {
+        this.applyState(state);
+      });
+      engine.bindEnd(() => {
+        this.handleVideoCompleted();
+      });
+    } else {
+      this.engineUnavailable = true;
+    }
     // 起播前的探测/缓冲可能超过系统息屏时间，进页面就先保持亮屏
     this.setKeepScreenOn(true);
     this.fullscreen = VideoPlayerPage.goesFullscreen();
@@ -216,7 +224,12 @@ export struct VideoPlayerPage {
     } else {
       WindowTheme.dark('#000000');
     }
-    this.volumePercent = Math.round(this.mpvEngine.volumePercent());
+    const engine: MpvVideoEngine | null = this.mpvEngine;
+    if (engine === null) {
+      this.setKeepScreenOn(false);
+      return;
+    }
+    this.volumePercent = Math.round(engine.volumePercent());
     this.enterLandscape();
   }
 
@@ -320,7 +333,7 @@ export struct VideoPlayerPage {
       clearTimeout(this.bufferingTimer);
       this.bufferingTimer = -1;
     }
-    this.mpvEngine.release();
+    this.mpvEngine?.release();
     this.subtitleManager.release();
     this.pgsRequestSeq++;
     this.pgsLayers = [];
@@ -600,7 +613,7 @@ export struct VideoPlayerPage {
     this.externalSubtitleText = '';
     this.subtitleNotice = '';
     this.videoState.selectedSubtitleId = SubtitleIds.OFF;
-    this.mpvEngine.open(this.playable, title, 0, MpvVideoEngine.AUTO_SUBTITLE, url, null);
+    this.mpvEngine?.open(this.playable, title, 0, MpvVideoEngine.AUTO_SUBTITLE, url, null);
     this.scheduleHide();
   }
 
@@ -708,7 +721,7 @@ export struct VideoPlayerPage {
       const externalActive: number = this.subtitleManager.active();
       const useExternal: boolean = externalActive !== SubtitleIds.OFF || this.hasDefaultExternalText();
       const initialSubtitleId: number = useExternal ? SubtitleIds.OFF : MpvVideoEngine.AUTO_SUBTITLE;
-      this.mpvEngine.open(playable, entry.name, 0, initialSubtitleId,
+      this.mpvEngine?.open(playable, entry.name, 0, initialSubtitleId,
         this.mpvDirectUrl, this.mpvHeaders);
       this.scheduleHide();
       if (this.videoState.durationMs <= 0) {
@@ -852,7 +865,7 @@ export struct VideoPlayerPage {
       this.clearSubtitleNoticeTimer();
       this.subtitleNotice = '';
       this.videoState.selectedSubtitleId = id;
-      this.mpvEngine.setSubtitleSelection(id);
+      this.mpvEngine?.setSubtitleSelection(id);
       return;
     }
     // 关闭字幕：已经关闭时不再重复设置，避免 mpv 轨道重建
@@ -861,8 +874,8 @@ export struct VideoPlayerPage {
         this.subtitleManager.resetActive();
         this.hidePgsOverlay();
       }
-      if (this.mpvEngine.currentSubtitleId() !== SubtitleIds.OFF) {
-        this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
+      if (this.mpvEngine?.currentSubtitleId() !== SubtitleIds.OFF) {
+        this.mpvEngine?.setSubtitleSelection(SubtitleIds.OFF);
       }
       this.externalSubtitleText = '';
       this.subtitlePreparing = false;
@@ -889,8 +902,8 @@ export struct VideoPlayerPage {
       }
       // 提交：关闭 mpv 内嵌字幕，改用 SubtitleManager 叠加层渲染文本 / SUP。
       // 已经是关闭状态时不再调用，避免 mpv 因重复设置 sid 产生一次无谓的轨道重建。
-      if (this.mpvEngine.currentSubtitleId() !== SubtitleIds.OFF) {
-        this.mpvEngine.setSubtitleSelection(SubtitleIds.OFF);
+      if (this.mpvEngine?.currentSubtitleId() !== SubtitleIds.OFF) {
+        this.mpvEngine?.setSubtitleSelection(SubtitleIds.OFF);
       }
       this.videoState.selectedSubtitleId = id;
       this.externalSubtitleText = this.pickExternalText();
@@ -1045,19 +1058,19 @@ export struct VideoPlayerPage {
 
   /** 统一控制：全部走 mpv 单流 */
   private controllerToggle(): void {
-    this.mpvEngine.toggle();
+    this.mpvEngine?.toggle();
   }
 
   private controllerSeekTo(positionMs: number): void {
-    this.mpvEngine.seekTo(positionMs);
+    this.mpvEngine?.seekTo(positionMs);
   }
 
   private controllerSetSpeed(speed: number): void {
-    this.mpvEngine.setSpeed(speed);
+    this.mpvEngine?.setSpeed(speed);
   }
 
   private controllerSelectTrack(index: number): void {
-    this.mpvEngine.selectAudioTrack(index);
+    this.mpvEngine?.selectAudioTrack(index);
   }
 
   private showSeekHint(text: string): void {
@@ -1120,7 +1133,7 @@ export struct VideoPlayerPage {
       volume = 100;
     }
     this.volumePercent = Math.round(volume);
-    this.mpvEngine.setVolumePercent(this.volumePercent);
+    this.mpvEngine?.setVolumePercent(this.volumePercent);
     this.showGestureHint(`音量 ${this.volumePercent}%`);
   }
 
@@ -1170,15 +1183,17 @@ export struct VideoPlayerPage {
         Column() {
           // 外挂 SUP 叠加层与画面共用同一个宽高比容器，百分比坐标直接映射到画面区域
           Stack({ alignContent: Alignment.Center }) {
-            XComponent({
-              type: XComponentType.SURFACE,
-              controller: this.mpvEngine.player
-            })
-              .width('100%')
-              .height('100%')
-              .onLoad(() => {
-                this.onSurfaceReady();
+            if (this.mpvEngine !== null) {
+              XComponent({
+                type: XComponentType.SURFACE,
+                controller: this.mpvEngine.player
               })
+                .width('100%')
+                .height('100%')
+                .onLoad(() => {
+                  this.onSurfaceReady();
+                })
+            }
             ForEach(this.pgsLayers, (layer: PgsOverlayLayer) => {
               Image(layer.pixelMap)
                 .position({
@@ -1210,6 +1225,28 @@ export struct VideoPlayerPage {
           .onClick(() => this.toggleControls())
 
         Stack({ alignContent: Alignment.Center }) {
+          if (this.engineUnavailable) {
+            Column({ space: 10 }) {
+              Text('当前设备无法加载视频解码引擎')
+                .fontSize(17)
+                .fontColor(Color.White)
+                .textAlign(TextAlign.Center)
+              Text('播放依赖 arm64 原生解码库，X86 模拟器不支持；请在真机上体验播放')
+                .fontSize(13)
+                .fontColor('#B3FFFFFF')
+                .textAlign(TextAlign.Center)
+                .maxLines(3)
+              Button('返回')
+                .type(ButtonType.Capsule)
+                .fontColor(Color.White)
+                .backgroundColor($r('app.color.brand'))
+                .onClick(() => this.stack.pop())
+            }
+            .padding(28)
+            .width('86%')
+            .backgroundColor($r('app.color.player_scrim'))
+            .borderRadius(18)
+          }
           if (this.seekHint.length > 0) {
             Text(this.seekHint)
               .fontSize(15)
@@ -1219,7 +1256,7 @@ export struct VideoPlayerPage {
               .borderRadius(16)
           }
           // 快进/切轨/拖动进度时的等待反馈：不仅首帧加载，缓冲与 seek 中也会显示
-          if (this.videoState.loading || this.showBufferingOverlay) {
+          if (!this.engineUnavailable && (this.videoState.loading || this.showBufferingOverlay)) {
             Column() {
               LoadingProgress()
                 .width(44)
@@ -1241,6 +1278,7 @@ export struct VideoPlayerPage {
                 .textAlign(TextAlign.Center)
               Button('返回')
                 .type(ButtonType.Capsule)
+                .fontColor(Color.White)
                 .backgroundColor($r('app.color.brand'))
                 .onClick(() => this.stack.pop())
             }

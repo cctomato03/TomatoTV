@@ -350,7 +350,7 @@ export class PairingServer {
     const action: string = `/submit?t=${token}`;
     return '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">' +
       '<meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<title>TomatoTV 添加存储</title>' +
+      '<title>番茄TV 添加存储</title>' +
       '<style>' +
       'body{font-family:-apple-system,"HarmonyOS Sans",sans-serif;background:#FFFBF8;color:#241B18;' +
       'margin:0;padding:20px}header{padding:8px 0 16px}h1{font-size:20px;margin:0 0 4px}' +
@@ -361,7 +361,7 @@ export class PairingServer {
       'background:#E54835;color:#fff;font-weight:600}' +
       '.row{display:none}.row.active{display:block}' +
       '</style></head><body>' +
-      '<header><h1>TomatoTV</h1><p class="hint">在智慧屏上核对后点击保存，提交后本链接失效。</p></header>' +
+      '<header><h1>番茄TV</h1><p class="hint">在智慧屏上核对后点击保存，提交后本链接失效。</p></header>' +
       `<form method="post" action="${action}">` +
       '<label>类型</label><select name="type" id="type" onchange="switchType()">' +
       '<option value="LOCAL">本机目录</option><option value="WEBDAV">WebDAV</option>' +

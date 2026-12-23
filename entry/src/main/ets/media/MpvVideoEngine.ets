@@ -40,6 +40,9 @@ export class MpvVideoEngine {
 
   static readonly AUTO_SUBTITLE: number = -100;
 
+  /** 0 未探测 / 1 可用 / 2 不可用 */
+  private static supportState: number = 0;
+
   private state: VideoState = MediaDefaults.videoState('');
   private listener: MpvListener = () => {
   };
@@ -77,6 +80,37 @@ export class MpvVideoEngine {
     this.player.native.command(['set', 'demuxer-max-bytes', '134217728']);
     this.player.native.command(['set', 'demuxer-max-back-bytes', '67108864']);
     this.bindStreams();
+  }
+
+  /**
+   * 当前设备能否加载 mpv 原生库。
+   * 依赖包只带了 arm64-v8a 的 mpv_wrapper/ffprobe，x86_64 模拟器上 dlopen 会失败，
+   * 此时构造 Player 会抛 TypeError；页面必须先探测，避免整个播放页崩溃。
+   */
+  static isSupported(): boolean {
+    if (MpvVideoEngine.supportState === 0) {
+      MpvVideoEngine.supportState = MpvVideoEngine.probe() ? 1 : 2;
+    }
+    return MpvVideoEngine.supportState === 1;
+  }
+
+  private static probe(): boolean {
+    try {
+      const probePlayer: Player = new Player(new PlayerConfig({
+        vo: 'gpu',
+        gpuContext: 'ohos',
+        hwdec: false,
+        osc: false,
+        osd: false,
+        logLevel: MpvLogLevel.Warn
+      }));
+      probePlayer.destroy();
+      return true;
+    } catch (err) {
+      const message: string = err instanceof Error ? err.message : `${err}`;
+      Logger.warn('MpvVideoEngine', `mpv 原生库不可用，播放页降级为提示：${message}`);
+      return false;
+    }
   }
 
   onChange(listener: MpvListener): void {

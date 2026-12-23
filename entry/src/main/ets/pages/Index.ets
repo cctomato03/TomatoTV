@@ -305,7 +305,7 @@ struct Index {
           SymbolGlyph(Symbols.storage())
             .fontSize(22)
             .fontColor([$r('app.color.brand')])
-          Text('TomatoTV')
+          Text('番茄TV')
             .fontSize(20)
             .fontWeight(FontWeight.Bold)
             .fontColor($r('app.color.text_primary'))

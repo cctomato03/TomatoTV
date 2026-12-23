@@ -92,7 +92,7 @@ node node_modules/@ohos/hvigor/bin/hvigor.js \
 
 - 触发：push `v*` 标签（或手动触发并指定 tag）
 - 步骤：同上，外加
-  - 生成源码压缩包 `TomatoTV-<tag>-source.zip`
+  - 生成源码压缩包 `FanQieTV-<tag>-source.zip`
   - 生成构建信息 `build-info.json`（commit、SDK 版本、产物 SHA256）
   - 用 `softprops/action-gh-release` 创建/更新 Release 并上传全部产物
 
@@ -115,6 +115,6 @@ git push origin v1.0.0
 
 | 文件 | 说明 |
 |---|---|
-| `TomatoTV-<tag>-openharmony-unsigned.hap` | CI 构建的未签名 HAP（OpenHarmony SDK / API 12） |
-| `TomatoTV-<tag>-source.zip` | 对应 tag 的完整源码快照 |
+| `FanQieTV-<tag>-openharmony-unsigned.hap` | CI 构建的未签名 HAP（OpenHarmony SDK / API 12） |
+| `FanQieTV-<tag>-source.zip` | 对应 tag 的完整源码快照 |
 | `build-info.json` | 构建元数据与校验和 |

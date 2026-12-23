@@ -18,7 +18,7 @@ import { QrCode } from '../../utils/QrCode';
 import { QrView } from '../../components/QrView';
 import { Logger } from '../../utils/Logger';
 
-const APP_VERSION: string = '1.0.0';
+const APP_VERSION: string = '1.9.0';
 
 interface SettingRowItem {
   title: string;
@@ -97,7 +97,7 @@ export struct SettingsPage {
     this.pairingUrl = '';
     this.sheetMode = 'pairing';
     const page: PairingPage = {
-      title: 'TomatoTV IPTV 播放列表',
+      title: '番茄TV IPTV 播放列表',
       hint: '填写 m3u / m3u8 / txt 播放列表地址后提交，提交后本链接失效。',
       label: '播放列表地址',
       placeholder: 'https://example.com/playlist.m3u'
@@ -540,7 +540,7 @@ export struct SettingsPage {
   aboutCard() {
     Column({ space: 6 }) {
       Row() {
-        Text('TomatoTV')
+        Text('番茄TV')
           .fontSize(15)
           .fontColor($r('app.color.text_primary'))
           .layoutWeight(1)

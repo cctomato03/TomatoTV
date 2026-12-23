@@ -1,8 +1,8 @@
-# TomatoTV HarmonyOS NEXT 开发文档
+# 番茄TV HarmonyOS NEXT 开发文档
 
-> 本文档是新工作区实现 TomatoTV 的唯一产品与技术要求。UI、交互、实现方式全部采用 HarmonyOS NEXT 原生设计与系统能力，不沿用其他平台的视觉语言或组件模式。
+> 本文档是新工作区实现 番茄TV 的唯一产品与技术要求。UI、交互、实现方式全部采用 HarmonyOS NEXT 原生设计与系统能力，不沿用其他平台的视觉语言或组件模式。
 >
-> - 应用名：TomatoTV
+> - 应用名：番茄TV
 > - Bundle Name：`com.cctomato.tv`
 > - 系统：HarmonyOS NEXT（Stage 模型）
 > - 语言：ArkTS / ArkUI，必要时使用 C/C++ + NAPI
@@ -15,7 +15,7 @@
 
 ## 1. 产品定位
 
-TomatoTV 是 HarmonyOS 上的本地与网络文件管理器，强调：
+番茄TV 是 HarmonyOS 上的本地与网络文件管理器，强调：
 
 - 原生 HarmonyOS 视觉与交互；
 - 多设备一致但形态自适应；
@@ -167,7 +167,7 @@ TomatoTV 是 HarmonyOS 上的本地与网络文件管理器，强调：
 ## 4. 工程结构
 
 ```text
-TomatoTVHarmony/
+番茄TV/
 ├── AppScope/
 │   ├── app.json5
 │   └── resources/
@@ -371,7 +371,7 @@ gitignore, editorconfig, dockerfile, makefile, pro, env, lock, rtf
 ### 7.2 首页
 
 结构：
-1. 顶部：`TomatoTV` 标题 + 设置 `SymbolGlyph` 按钮。
+1. 顶部：`番茄TV` 标题 + 设置 `SymbolGlyph` 按钮。
 2. 来源卡片列表：
    - 类型图标（`SymbolGlyph`）
    - 来源名

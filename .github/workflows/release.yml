@@ -110,15 +110,15 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p artifacts
           SRC_HAP=$(ls entry/build/default/outputs/default/*.hap | head -n 1)
-          HAP="artifacts/TomatoTV-${TAG}-openharmony-unsigned.hap"
+          HAP="artifacts/FanQieTV-${TAG}-openharmony-unsigned.hap"
           cp "$SRC_HAP" "$HAP"
-          sha256sum "$HAP" > "artifacts/TomatoTV-${TAG}-openharmony-unsigned.hap.sha256"
+          sha256sum "$HAP" > "artifacts/FanQieTV-${TAG}-openharmony-unsigned.hap.sha256"
 
-          git archive --format=zip --prefix="TomatoTV-${TAG}/" -o "artifacts/TomatoTV-${TAG}-source.zip" HEAD
+          git archive --format=zip --prefix="FanQieTV-${TAG}/" -o "artifacts/FanQieTV-${TAG}-source.zip" HEAD
 
           cat > artifacts/build-info.json <<EOF
           {
-            "app": "TomatoTV",
+            "app": "番茄TV",
             "bundleName": "com.cctomato.tv",
             "version": "${VERSION}",
             "tag": "${TAG}",
@@ -137,7 +137,7 @@ jobs:
       - name: 上传构建产物（工作流附件）
         uses: actions/upload-artifact@v4
         with:
-          name: tomato-tv-release-${{ steps.version.outputs.tag }}
+          name: fanqie-tv-release-${{ steps.version.outputs.tag }}
           path: artifacts/*
           if-no-files-found: error
 
@@ -145,12 +145,12 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
-          name: TomatoTV ${{ steps.version.outputs.version }}
+          name: 番茄TV ${{ steps.version.outputs.version }}
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            ## TomatoTV ${{ steps.version.outputs.version }}
+            ## 番茄TV ${{ steps.version.outputs.version }}
 
             HarmonyOS NEXT 原生的本地与网络文件管理器。
 
@@ -158,8 +158,8 @@ jobs:
 
             | 产物 | 说明 |
             |---|---|
-            | `TomatoTV-${{ steps.version.outputs.tag }}-openharmony-unsigned.hap` | 未签名 HAP（OpenHarmony SDK 5.0.0 / API 12 构建，用于安装校验与逆向检查，真机安装需自行签名） |
-            | `TomatoTV-${{ steps.version.outputs.tag }}-source.zip` | 对应 tag 的完整源码 |
+            | `FanQieTV-${{ steps.version.outputs.tag }}-openharmony-unsigned.hap` | 未签名 HAP（OpenHarmony SDK 5.0.0 / API 12 构建，用于安装校验与逆向检查，真机安装需自行签名） |
+            | `FanQieTV-${{ steps.version.outputs.tag }}-source.zip` | 对应 tag 的完整源码 |
             | `build-info.json` | 构建元数据与 SHA256 |
 
             ### 说明

@@ -58,7 +58,7 @@ export struct MediaStreamPage {
     this.pairingUrl = '';
     this.pairingVisible = true;
     const page: PairingPage = {
-      title: 'TomatoTV 流媒体地址',
+      title: '番茄TV 流媒体地址',
       hint: '填写网络流媒体地址后提交，提交后本链接失效。',
       label: '流媒体地址',
       placeholder: 'https://example.com/live.m3u8'

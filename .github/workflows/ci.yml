@@ -102,7 +102,7 @@ jobs:
       - name: 上传 HAP 产物
         uses: actions/upload-artifact@v4
         with:
-          name: tomato-tv-hap
+          name: fanqie-tv-hap
           path: |
             entry/build/default/outputs/default/*.hap
             hap.sha256

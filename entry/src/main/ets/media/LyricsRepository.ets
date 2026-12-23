@@ -175,7 +175,7 @@ export class LyricsRepository {
       url += `&artist_name=${encodeURIComponent(artist)}`;
     }
     const headers: Record<string, string> = {
-      'User-Agent': 'TomatoTV/1.0 (HarmonyOS)',
+      'User-Agent': 'FanQieTV/1.0 (HarmonyOS)',
       'Accept': 'application/json'
     };
     const body: string = await LyricsRepository.requestText(url, headers);

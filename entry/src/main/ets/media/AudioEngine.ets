@@ -471,7 +471,7 @@ export class AudioEngine {
       return;
     }
     try {
-      const session: avSessionKit.AVSession = await avSessionKit.createAVSession(context, 'TomatoTV', 'audio');
+      const session: avSessionKit.AVSession = await avSessionKit.createAVSession(context, '番茄TV', 'audio');
       this.session = session;
       session.on('play', () => {
         this.toggle();
