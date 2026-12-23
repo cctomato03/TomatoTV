@@ -89,7 +89,7 @@ node scripts/design/gen_logo.mjs --verify        # 生成并做颜色/轮廓自�
 | `splash_1024.png` / `splash_216.png` | 1024² / 216² |
 | `splash_1080x1920.png` | 1080×1920（竖屏启动/宣传） |
 | `splash_1920x1080.png` | 1920×1080（横屏/大屏） |
-| `design/store/promo_1024x500.png` | 1024×500 商店宣传图（带「番茄TV」字标） |
+| `design/store/promo_01_library_1024x500.png` ~ `promo_05_tv_1024x500.png` | 1024×500 商店宣传图 5 张（配图取自真机截图，文案见 `scripts/design/promo/promo_spec.json`） |
 
 ### 2.5 应用市场上传目录 `design/store/`
 
@@ -98,7 +98,7 @@ node scripts/design/gen_logo.mjs --verify        # 生成并做颜色/轮廓自�
 | `icon_1024.png` / `icon_512.png` / `icon_216.png` / `icon_192.png` | 应用图标候选（推荐上传 216 或 1024） |
 | `icon_512_round.png` | 圆形图标 |
 | `banner_tv_1920x1080.png` / `_1280x720` / `_640x360` / `_320x180` | 智慧屏 banner |
-| `promo_1024x500.png` | 宣传图 |
+| `promo_01_library` / `promo_02_storage` / `promo_03_iptv` / `promo_04_stream` / `promo_05_tv` `_1024x500.png` | 5 张宣传图（媒体库 / 存储库 / IPTV / 流媒体 / 大屏） |
 | `splash_1080x1920.png` / `splash_1920x1080.png` | 启动/展示图 |
 
 ## 3. 上架华为应用市场素材清单
@@ -130,6 +130,17 @@ node scripts/design/gen_logo.mjs --verify        # 生成并做颜色/轮廓自�
 | 智慧屏 | 1920×1080（16:9） | 大卡片首页、焦点态、全屏播放 |
 
 截图要求：浅色模式统一、隐藏系统导航杂物、不出现私人路径/账号/服务器地址。
+
+已截取（`design/screenshots/`，模拟器真机截图）：
+
+| 文件 | 设备 | 内容 |
+|---|---|---|
+| `phone_check5.png` | 手机 1280×2832 | 存储库首页（WebDAV 来源卡片） |
+| `phone_browse3.png` | 手机 | 目录浏览（双列缩略图网格） |
+| `phone_check2.png` | 手机 | IPTV 频道宫格 + 分类列表 |
+| `phone_stream3.png` | 手机 | 流媒体地址输入 + 协议标签 |
+| `phone_settings.png` / `phone_preview2.png` | 手机 | 设置页 / 文档预览 |
+| `tv_home2.png` | 智慧屏 3840×2160 | 大屏侧边导航 + SMB 来源卡片（含方向键提示） |
 
 ### 3.3 仍需在 AGC 后台补充
 

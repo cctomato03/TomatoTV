@@ -141,6 +141,32 @@ function New-RoundPathSafe([float]$x, [float]$y, [float]$w, [float]$h, [float]$r
   return (New-RoundRect $x $y $w $h $r)
 }
 
+function Draw-TvShot([System.Drawing.Graphics]$g, [string]$path) {
+  $loaded = Load-Image $path
+  $img = $loaded.Image
+  $sw = 488.0
+  $sh = 275.0
+  $sx = [float]($W - 44 - $sw)
+  $sy = [float](($H - $sh) / 2)
+
+  $shadow = New-RoundPathSafe ($sx - 14) ($sy - 10) ($sw + 28) ($sh + 20) 30
+  $sbr = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(90, 0, 0, 0))
+  $g.FillPath($sbr, $shadow)
+  $sbr.Dispose()
+  $shadow.Dispose()
+
+  $clip = New-RoundRect $sx $sy $sw $sh 18
+  $g.SetClip($clip)
+  $g.DrawImage($img, [int]$sx, [int]$sy, [int]$sw, [int]$sh)
+  $g.ResetClip()
+  $border = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(110, 255, 255, 255), 2)
+  $g.DrawPath($border, $clip)
+  $border.Dispose()
+  $clip.Dispose()
+  $img.Dispose()
+  $loaded.Stream.Dispose()
+}
+
 function Draw-WideShot([System.Drawing.Graphics]$g, [string]$path) {
   $loaded = Load-Image $path
   $img = $loaded.Image
@@ -172,11 +198,11 @@ function Draw-WideShot([System.Drawing.Graphics]$g, [string]$path) {
     [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
   $blend = New-Object System.Drawing.Drawing2D.ColorBlend(3)
   $blend.Colors = [System.Drawing.Color[]]@(
-    [System.Drawing.Color]::FromArgb(242, 18, 10, 9),
-    [System.Drawing.Color]::FromArgb(200, 18, 10, 9),
+    [System.Drawing.Color]::FromArgb(246, 18, 10, 9),
+    [System.Drawing.Color]::FromArgb(214, 18, 10, 9),
     [System.Drawing.Color]::FromArgb(0, 18, 10, 9)
   )
-  $blend.Positions = [float[]]@(0.0, 0.52, 1.0)
+  $blend.Positions = [float[]]@(0.0, 0.44, 0.74)
   $overlay.InterpolationColors = $blend
   $g.FillRectangle($overlay, $rect)
   $overlay.Dispose()
@@ -193,9 +219,10 @@ foreach ($item in $spec.items) {
   $shotPath = Join-Path $root ($item.screenshot -replace '/', '\')
 
   if ($item.layout -eq 'wide') {
-    Draw-WideShot $g $shotPath
-    Draw-Brand $g $spec.brand 64 54 $true
-    Draw-TextBlock $g $item 64 190
+    Draw-Base $g
+    Draw-Brand $g $spec.brand 64 54 $false
+    Draw-TextBlock $g $item 64 150
+    Draw-TvShot $g $shotPath
   } else {
     Draw-Base $g
     Draw-Brand $g $spec.brand 64 54 $false
