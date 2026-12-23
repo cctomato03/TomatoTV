@@ -87,9 +87,13 @@ node scripts/design/gen_logo.mjs --verify        # 生成并做颜色/轮廓自�
 | 文件 | 尺寸 |
 |---|---|
 | `splash_1024.png` / `splash_216.png` | 1024² / 216² |
-| `splash_1080x1920.png` | 1080×1920（竖屏启动/宣传） |
-| `splash_1920x1080.png` | 1920×1080（横屏/大屏） |
+| `splash_1080x1920.png` | 1080×1920（竖屏启动/宣传，已接入增强启动页：`resources/{base,phone,tablet}/media/splash_start.png`） |
+| `splash_1920x1080.png` | 1920×1080（横屏/大屏，已接入增强启动页：`resources/{tv,2in1}/media/splash_start.png`） |
 | `design/store/promo_01_library_1024x500.png` ~ `promo_05_tv_1024x500.png` | 1024×500 商店宣传图 5 张（配图取自真机截图，文案见 `scripts/design/promo/promo_spec.json`） |
+
+> 启动页：`entry/src/main/module.json5` 的 `startWindow: "$profile:start_window"` 启用增强启动页，
+> 配置文件为 `entry/src/main/resources/base/profile/start_window.json`（背景图 `$media:splash_start`，`Cover` 填充），
+> 按设备类型在 `resources/{base,phone,tablet,tv,2in1}/media/splash_start.png` 分别提供竖屏/横屏图。
 
 ### 2.5 应用市场上传目录 `design/store/`
 
@@ -141,6 +145,7 @@ node scripts/design/gen_logo.mjs --verify        # 生成并做颜色/轮廓自�
 | `phone_stream3.png` | 手机 | 流媒体地址输入 + 协议标签 |
 | `phone_settings.png` / `phone_preview2.png` | 手机 | 设置页 / 文档预览 |
 | `tv_home2.png` | 智慧屏 3840×2160 | 大屏侧边导航 + SMB 来源卡片（含方向键提示） |
+| `phone_splash.png` / `tv_splash.jpeg` | 手机 / 智慧屏 | 冷启动增强启动页（番茄 logo 启动图） |
 
 ### 3.3 仍需在 AGC 后台补充
 
